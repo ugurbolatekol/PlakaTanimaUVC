@@ -182,11 +182,11 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
         tvSpeedLimitSign.text = prefs.speedLimit.toString()
         nightModeOverlay.visibility = if (prefs.nightMode) View.VISIBLE else View.GONE
         val sensText = when (prefs.adasSensitivity) {
-            0 -> "DÃœÅÃœK"
-            2 -> "YÃœKSEK"
+            0 -> "DÜŞÜK"
+            2 -> "YÜKSEK"
             else -> "ORTA"
         }
-        tvAdasBadge.text = "HAFÄ°F ADAS: $sensText"
+        tvAdasBadge.text = "HAFİF ADAS: $sensText"
     }
 
     private fun initUvcCamera() {
@@ -194,7 +194,7 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
         cameraHelper = CameraHelper().apply {
             setStateCallback(object : ICameraHelper.StateCallback {
                 override fun onAttach(device: UsbDevice) {
-                    runOnUiThread { tvCameraStatus.text = "â— USB kamera algÄ±landÄ±..." }
+                    runOnUiThread { tvCameraStatus.text = "● USB kamera algılandı..." }
                     selectDevice(device)
                 }
 
@@ -217,22 +217,22 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
                     }, UVCCamera.PIXEL_FORMAT_NV21)
 
                     runOnUiThread {
-                        tvCameraStatus.text = "â— USB AKTÄ°F (${previewWidth}x${previewHeight})"
+                        tvCameraStatus.text = "● USB AKTİF (${previewWidth}x${previewHeight})"
                     }
                 }
 
                 override fun onCameraClose(device: UsbDevice) {
-                    runOnUiThread { tvCameraStatus.text = "â— USB kamera kapatÄ±ldÄ±" }
+                    runOnUiThread { tvCameraStatus.text = "● USB kamera kapatıldı" }
                 }
 
                 override fun onDeviceClose(device: UsbDevice) {}
 
                 override fun onDetach(device: UsbDevice) {
-                    runOnUiThread { tvCameraStatus.text = "â— USB kamera Ã§Ä±karÄ±ldÄ±" }
+                    runOnUiThread { tvCameraStatus.text = "● USB kamera çıkarıldı" }
                 }
 
                 override fun onCancel(device: UsbDevice) {
-                    runOnUiThread { tvCameraStatus.text = "â— USB izni reddedildi" }
+                    runOnUiThread { tvCameraStatus.text = "● USB izni reddedildi" }
                 }
             })
         }
@@ -250,10 +250,10 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
             frame.get(bytes)
             latestNv21Frame = bytes
 
-            // 1. DÃ¼ÅŸÃ¼k HÄ±zda Yaya / Engel Hareket AlgÄ±lama (SÄ±fÄ±r Yapay Zeka YÃ¼kÃ¼)
+            // 1. Düşük Hızda Yaya / Engel Hareket Algılama (Sıfır Yapay Zeka Yükü)
             checkLowSpeedPedestrianMotion(bytes, width, height)
 
-            // 2. Ã‡evrimdÄ±ÅŸÄ± ML Kit Plaka TanÄ±ma
+            // 2. Çevrimdışı ML Kit Plaka Tanıma
             val image = InputImage.fromByteArray(bytes, width, height, 0, InputImage.IMAGE_FORMAT_NV21)
             val roiLeft = (width * 0.15f).toInt()
             val roiRight = (width * 0.85f).toInt()
@@ -267,7 +267,7 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
                         val box = block.boundingBox ?: continue
                         val cx = box.centerX()
                         val cy = box.centerY()
-                        // Sadece AkÄ±llÄ± Tarama AlanÄ± (ROI) iÃ§indeki plakalarÄ± kabul et
+                        // Sadece Akıllı Tarama Alanı (ROI) içindeki plakaları kabul et
                         if (cx !in roiLeft..roiRight || cy !in roiTop..roiBottom) continue
 
                         val plate = TurkishPlateParser.parse(block.text)
@@ -287,13 +287,13 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
                         }
                     }
 
-                    // IÅŸÄ±klarda dururken Ã¶ndeki aracÄ±n hareket ettiÄŸini algÄ±la
+                    // Işıklarda dururken öndeki aracın hareket ettiğini algıla
                     if (!foundAnyPlate && wasStoppedWithPlate && currentSpeedKmh <= 2) {
                         if (System.currentTimeMillis() - lastPlateSeenTime > 2000) {
                             wasStoppedWithPlate = false
                             runOnUiThread {
-                                showAlertBanner("ğŸš— Ã–NDEKÄ° ARAÃ‡ HAREKETLENDÄ°")
-                                speak("Ã–ndeki araÃ§ hareketlendi")
+                                showAlertBanner("🚗 ÖNDEKİ ARAÇ HAREKETLENDİ")
+                                speak("Öndeki araç hareketlendi")
                             }
                         }
                     }
@@ -348,8 +348,8 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
         }
         val ratio = changed.toFloat() / samples.size.toFloat()
         val threshold = when (prefs.adasSensitivity) {
-            0 -> 0.22f // DÃ¼ÅŸÃ¼k
-            2 -> 0.10f // YÃ¼ksek
+            0 -> 0.22f // Düşük
+            2 -> 0.10f // Yüksek
             else -> 0.15f // Orta
         }
 
@@ -358,8 +358,8 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
             lastPedAlertTime = now
             runOnUiThread {
                 plateOverlay.updatePedestrianZone(true, true)
-                showAlertBanner("âš  DÄ°KKAT: YAYA / HAREKET ALGILANDI")
-                speak("Dikkat, Ã¶n bÃ¶lgede hareketlilik var")
+                showAlertBanner("⚠ DİKKAT: YAYA / HAREKET ALGILANDI")
+                speak("Dikkat, ön bölgede hareketlilik var")
             }
         } else {
             runOnUiThread { plateOverlay.updatePedestrianZone(true, false) }
@@ -382,31 +382,31 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
         val nowStr = timeFormat.format(Date())
         plateCardContainer.visibility = View.VISIBLE
         tvDetectedPlate.text = plate
-        tvPlateCity.text = city.ifEmpty { "TÃœRKÄ°YE" }
+        tvPlateCity.text = city.ifEmpty { "TÜRKİYE" }
         tvPlateTime.text = "Son Tespit: $nowStr"
 
-        // YakÄ±n Takip UyarÄ±sÄ± (HÄ±z >= 40 km/s ve plaka ekranda Ã§ok bÃ¼yÃ¼k gÃ¶rÃ¼nÃ¼yorsa)
+        // Yakın Takip Uyarısı (Hız >= 40 km/s ve plaka ekranda çok büyük görünüyorsa)
         val closeThreshold = when (prefs.adasSensitivity) {
             0 -> 0.24f
             2 -> 0.15f
             else -> 0.19f
         }
         if (currentSpeedKmh >= 40 && plateWidthRatio > closeThreshold) {
-            showAlertBanner("âš  YAKIN TAKÄ°P MESAFESÄ°!")
+            showAlertBanner("⚠ YAKIN TAKİP MESAFESİ!")
             speak("Takip mesafesine dikkat")
         }
 
         if (plate != lastPlateText) {
             lastPlateText = plate
-            val line = if (city.isNotEmpty()) "$nowStr â€¢ $plate ($city)" else "$nowStr â€¢ $plate"
+            val line = if (city.isNotEmpty()) "$nowStr • $plate ($city)" else "$nowStr • $plate"
             historyList.addFirst(line)
             if (historyList.size > 5) historyList.removeLast()
             tvHistory.text = historyList.joinToString("\n")
             appendPlateLog(plate, city, currentSpeedKmh)
 
             if (isWatchlisted) {
-                showAlertBanner("ğŸš¨ TAKÄ°P LÄ°STESÄ°: $plate")
-                speak("Takip listesindeki araÃ§ tespit edildi")
+                showAlertBanner("🚨 TAKİP LİSTESİ: $plate")
+                speak("Takip listesindeki araç tespit edildi")
                 if (prefs.autoSnapWatchlist) {
                     captureEvidenceSnapshot(plate)
                 }
@@ -432,7 +432,7 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
     private fun captureEvidenceSnapshot(plateTag: String) {
         val nv21 = latestNv21Frame
         if (nv21 == null) {
-            Toast.makeText(this, "Kamera gÃ¶rÃ¼ntÃ¼sÃ¼ henÃ¼z hazÄ±r deÄŸil", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Kamera görüntüsü henüz hazır değil", Toast.LENGTH_SHORT).show()
             return
         }
         try {
@@ -461,9 +461,9 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
                 bmp.compress(Bitmap.CompressFormat.JPEG, 82, fos)
             }
             bmp.recycle()
-            Toast.makeText(this, "KanÄ±t fotoÄŸrafÄ± kaydedildi: ${outFile.name}", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Kanıt fotoğrafı kaydedildi: ${outFile.name}", Toast.LENGTH_SHORT).show()
         } catch (e: Exception) {
-            Toast.makeText(this, "FotoÄŸraf hatasÄ±: ${e.message}", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Fotoğraf hatası: ${e.message}", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -479,17 +479,17 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
         }
 
         val content = if (lines.isEmpty()) {
-            "HenÃ¼z kaydedilmiÅŸ plaka yok.\n\nKaydedilen KanÄ±t FotoÄŸrafÄ±: $snapCount adet"
+            "Henüz kaydedilmiş plaka yok.\n\nKaydedilen Kanıt Fotoğrafı: $snapCount adet"
         } else {
-            "KanÄ±t FotoÄŸrafÄ±: $snapCount adet\nKlasÃ¶r: Android/data/com.plakatanima.uvc/files/Pictures\n\n" +
+            "Kanıt Fotoğrafı: $snapCount adet\nKlasör: Android/data/com.plakatanima.uvc/files/Pictures\n\n" +
                     lines.joinToString("\n") { it.replace(";", "  |  ") }
         }
 
         AlertDialog.Builder(this)
-            .setTitle("Plaka GeÃ§miÅŸi ve KanÄ±tlar")
+            .setTitle("Plaka Geçmişi ve Kanıtlar")
             .setMessage(content)
             .setPositiveButton("Kapat", null)
-            .setNeutralButton("FotoÄŸraflarÄ± GÃ¶r") { _, _ -> showSnapshotsListDialog() }
+            .setNeutralButton("Fotoğrafları Gör") { _, _ -> showSnapshotsListDialog() }
             .setNegativeButton("Logu Temizle") { _, _ ->
                 if (logFile.exists()) logFile.delete()
                 Toast.makeText(this, "Plaka logu temizlendi", Toast.LENGTH_SHORT).show()
@@ -503,13 +503,13 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
             ?.sortedByDescending { it.lastModified() } ?: emptyList()
 
         if (files.isEmpty()) {
-            Toast.makeText(this, "HenÃ¼z kanÄ±t fotoÄŸrafÄ± yok", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Henüz kanıt fotoğrafı yok", Toast.LENGTH_SHORT).show()
             return
         }
 
         val names = files.map { it.name }.toTypedArray()
         AlertDialog.Builder(this)
-            .setTitle("KanÄ±t FotoÄŸraflarÄ± (${files.size})")
+            .setTitle("Kanıt Fotoğrafları (${files.size})")
             .setItems(names) { _, which ->
                 val file = files[which]
                 val imgView = ImageView(this).apply {
@@ -536,7 +536,7 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
             setPadding(40, 24, 40, 16)
         }
 
-        val tvLim = TextView(this).apply { text = "HÄ±z Limiti UyarÄ±sÄ± (km/s):" }
+        val tvLim = TextView(this).apply { text = "Hız Limiti Uyarısı (km/s):" }
         val etLimit = EditText(this).apply {
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
             setText(prefs.speedLimit.toString())
@@ -550,26 +550,26 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
             adapter = ArrayAdapter(
                 this@MainActivity,
                 android.R.layout.simple_spinner_dropdown_item,
-                listOf("DÃ¼ÅŸÃ¼k", "Orta", "YÃ¼ksek")
+                listOf("Düşük", "Orta", "Yüksek")
             )
             setSelection(prefs.adasSensitivity)
         }
 
         val cbTts = CheckBox(this).apply {
-            text = "TÃ¼rkÃ§e Sesli UyarÄ±lar (TTS)"
+            text = "Türkçe Sesli Uyarılar (TTS)"
             isChecked = prefs.ttsEnabled
         }
         val cbAutoStart = CheckBox(this).apply {
-            text = "TS10 AÃ§Ä±lÄ±ÅŸÄ±nda Otomatik BaÅŸlat"
+            text = "TS10 Açılışında Otomatik Başlat"
             isChecked = prefs.autoStart
         }
         val cbAutoSnap = CheckBox(this).apply {
-            text = "Takip Listesi YakalanÄ±nca Otomatik Foto Ã‡ek"
+            text = "Takip Listesi Yakalanınca Otomatik Foto Çek"
             isChecked = prefs.autoSnapWatchlist
         }
 
         val tvWatch = TextView(this).apply {
-            text = "Takip Listesi (VirgÃ¼lle ayÄ±rÄ±n, Ã¶rn: 34ABC123, 06XYZ99):"
+            text = "Takip Listesi (Virgülle ayırın, örn: 34ABC123, 06XYZ99):"
             setPadding(0, 16, 0, 0)
         }
         val etWatch = EditText(this).apply {
@@ -608,7 +608,7 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
                 applyUiPrefs()
                 Toast.makeText(this, "Ayarlar kaydedildi", Toast.LENGTH_SHORT).show()
             }
-            .setNegativeButton("Ä°ptal", null)
+            .setNegativeButton("İptal", null)
             .show()
     }
 
@@ -643,15 +643,15 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
     override fun onLocationChanged(location: Location) {
         currentSpeedKmh = (location.speed * 3.6f).roundToInt()
         tvSpeed.text = currentSpeedKmh.toString()
-        tvGpsBadge.text = "GPS: AKTÄ°F | SD DVR: OTO"
+        tvGpsBadge.text = "GPS: AKTİF | SD DVR: OTO"
 
         if (currentSpeedKmh > prefs.speedLimit) {
             tvSpeed.setTextColor(Color.parseColor("#FF5252"))
             val now = System.currentTimeMillis()
             if (now - lastSpeedAlertTime > 10000) {
                 lastSpeedAlertTime = now
-                showAlertBanner("âš  HIZ LÄ°MÄ°TÄ° AÅILDI (${prefs.speedLimit} km/s)")
-                speak("HÄ±z limitini aÅŸtÄ±nÄ±z")
+                showAlertBanner("⚠ HIZ LİMİTİ AŞILDI (${prefs.speedLimit} km/s)")
+                speak("Hız limitini aştınız")
             }
         } else {
             tvSpeed.setTextColor(Color.WHITE)

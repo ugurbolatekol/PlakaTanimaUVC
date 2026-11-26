@@ -78,32 +78,32 @@ class PlateOverlayView @JvmOverloads constructor(
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
 
-        // 1. AkÄ±llÄ± Plaka Tarama AlanÄ± KÃ¶ÅŸe Ã‡izgileri (Merkez ÅŸerit %18-%82, %25-%82)
+        // 1. Akıllı Plaka Tarama Alanı Köşe Çizgileri (Merkez şerit %18-%82, %25-%82)
         val l = w * 0.18f
         val t = h * 0.25f
         val r = w * 0.82f
         val b = h * 0.82f
         val corner = 34f
-        // Sol Ã¼st
+        // Sol üst
         canvas.drawLine(l, t, l + corner, t, roiPaint)
         canvas.drawLine(l, t, l, t + corner, roiPaint)
-        // SaÄŸ Ã¼st
+        // Sağ üst
         canvas.drawLine(r, t, r - corner, t, roiPaint)
         canvas.drawLine(r, t, r, t + corner, roiPaint)
         // Sol alt
         canvas.drawLine(l, b, l + corner, b, roiPaint)
         canvas.drawLine(l, b, l, b - corner, roiPaint)
-        // SaÄŸ alt
+        // Sağ alt
         canvas.drawLine(r, b, r - corner, b, roiPaint)
         canvas.drawLine(r, b, r, b - corner, roiPaint)
 
-        // 2. DÃ¼ÅŸÃ¼k HÄ±zda Yaya / Hareket AlgÄ±lama BÃ¶lgesi
+        // 2. Düşük Hızda Yaya / Hareket Algılama Bölgesi
         if (isLowSpeedMode) {
             val pedRect = RectF(w * 0.22f, h * 0.56f, w * 0.78f, h * 0.90f)
             canvas.drawRoundRect(pedRect, 14f, 14f, if (isPedestrianAlert) pedAlertPaint else pedZonePaint)
         }
 
-        // 3. Tespit Edilen Plaka Ã‡erÃ§evesi
+        // 3. Tespit Edilen Plaka Çerçevesi
         val rect = plateRect ?: return
         val accentColor = if (isWatchlistAlert) Color.parseColor("#FF1744") else Color.parseColor("#00E5FF")
         boxPaint.color = accentColor

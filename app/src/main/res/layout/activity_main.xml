@@ -5,19 +5,19 @@
     android:layout_height="match_parent"
     android:background="#000000">
 
-    <!-- USB UVC CanlÄ± GÃ¶rÃ¼ntÃ¼ -->
+    <!-- USB UVC Canlı Görüntü -->
     <SurfaceView
         android:id="@+id/surfaceView"
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
-    <!-- Tarama AlanÄ±, Plaka Ã‡erÃ§evesi ve Yaya BÃ¶lgesi KatmanÄ± -->
+    <!-- Tarama Alanı, Plaka Çerçevesi ve Yaya Bölgesi Katmanı -->
     <com.plakatanima.uvc.PlateOverlayView
         android:id="@+id/plateOverlay"
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
-    <!-- Gece Modu Karartma KatmanÄ± -->
+    <!-- Gece Modu Karartma Katmanı -->
     <View
         android:id="@+id/nightModeOverlay"
         android:layout_width="match_parent"
@@ -25,13 +25,13 @@
         android:background="#55000000"
         android:visibility="gone" />
 
-    <!-- TÃ¼m HUD ElemanlarÄ± (PiP modunda gizlenir) -->
+    <!-- Tüm HUD Elemanları (PiP modunda gizlenir) -->
     <FrameLayout
         android:id="@+id/hudContainer"
         android:layout_width="match_parent"
         android:layout_height="match_parent">
 
-        <!-- Sol Ãœst: Durum + Son Okunanlar -->
+        <!-- Sol Üst: Durum + Son Okunanlar -->
         <LinearLayout
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
@@ -50,7 +50,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="OTOMATÄ°K PLAKA TANIMA &amp; ADAS (OFFLINE)"
+                    android:text="OTOMATİK PLAKA TANIMA &amp; ADAS (OFFLINE)"
                     android:textColor="#00E5FF"
                     android:textSize="11sp"
                     android:textStyle="bold" />
@@ -60,7 +60,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:text="â— USB kamera bekleniyor..."
+                    android:text="● USB kamera bekleniyor..."
                     android:textColor="#E0F7FA"
                     android:textSize="11sp" />
             </LinearLayout>
@@ -88,13 +88,13 @@
                     android:layout_marginTop="4dp"
                     android:fontFamily="monospace"
                     android:lineSpacingExtra="2dp"
-                    android:text="HenÃ¼z plaka okunmadÄ±"
+                    android:text="Henüz plaka okunmadı"
                     android:textColor="#FFFFFF"
                     android:textSize="11sp" />
             </LinearLayout>
         </LinearLayout>
 
-        <!-- Ãœst Orta: CanlÄ± ADAS / Yaya / Takip Listesi UyarÄ± Åeridi -->
+        <!-- Üst Orta: Canlı ADAS / Yaya / Takip Listesi Uyarı Şeridi -->
         <TextView
             android:id="@+id/tvAlertBanner"
             android:layout_width="wrap_content"
@@ -104,13 +104,13 @@
             android:background="@drawable/bg_alert_card"
             android:paddingHorizontal="18dp"
             android:paddingVertical="8dp"
-            android:text="âš  DÄ°KKAT: YAYA / HAREKET ALGILANDI"
+            android:text="⚠ DİKKAT: YAYA / HAREKET ALGILANDI"
             android:textColor="#FFFFFF"
             android:textSize="14sp"
             android:textStyle="bold"
             android:visibility="gone" />
 
-        <!-- SaÄŸ Ãœst: Durum Etiketleri -->
+        <!-- Sağ Üst: Durum Etiketleri -->
         <LinearLayout
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
@@ -139,13 +139,13 @@
                 android:background="@drawable/bg_hud_card"
                 android:paddingHorizontal="10dp"
                 android:paddingVertical="4dp"
-                android:text="HAFÄ°F ADAS: AÃ‡IK"
+                android:text="HAFİF ADAS: AÇIK"
                 android:textColor="#80D8FF"
                 android:textSize="10sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
-        <!-- Sol Alt: AnlÄ±k GPS HÄ±z + HÄ±z Limiti -->
+        <!-- Sol Alt: Anlık GPS Hız + Hız Limiti -->
         <LinearLayout
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
@@ -188,7 +188,7 @@
                 android:textStyle="bold" />
         </LinearLayout>
 
-        <!-- SaÄŸ Orta: Yapay Zeka TR Plaka KartÄ± -->
+        <!-- Sağ Orta: Yapay Zeka TR Plaka Kartı -->
         <LinearLayout
             android:id="@+id/plateCardContainer"
             android:layout_width="wrap_content"
@@ -247,7 +247,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
-                android:text="Ä°STANBUL"
+                android:text="İSTANBUL"
                 android:textColor="#FFD54F"
                 android:textSize="12sp"
                 android:textStyle="bold" />
@@ -261,7 +261,7 @@
                 android:textSize="10sp" />
         </LinearLayout>
 
-        <!-- SaÄŸ Alt: Kontrol ButonlarÄ± -->
+        <!-- Sağ Alt: Kontrol Butonları -->
         <LinearLayout
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
@@ -276,7 +276,7 @@
                 android:layout_marginEnd="6dp"
                 android:background="@drawable/bg_hud_card"
                 android:paddingHorizontal="10dp"
-                android:text="ğŸ“· FOTO"
+                android:text="📷 FOTO"
                 android:textColor="#FFFFFF"
                 android:textSize="11sp"
                 android:textStyle="bold" />
@@ -288,7 +288,7 @@
                 android:layout_marginEnd="6dp"
                 android:background="@drawable/bg_hud_card"
                 android:paddingHorizontal="10dp"
-                android:text="ğŸ“ KAYITLAR"
+                android:text="📁 KAYITLAR"
                 android:textColor="#80DEEA"
                 android:textSize="11sp"
                 android:textStyle="bold" />
@@ -300,7 +300,7 @@
                 android:layout_marginEnd="6dp"
                 android:background="@drawable/bg_hud_card"
                 android:paddingHorizontal="10dp"
-                android:text="ğŸŒ™ GECE"
+                android:text="🌙 GECE"
                 android:textColor="#FFD54F"
                 android:textSize="11sp"
                 android:textStyle="bold" />
@@ -323,7 +323,7 @@
                 android:layout_height="38dp"
                 android:background="@drawable/bg_hud_card"
                 android:paddingHorizontal="10dp"
-                android:text="âš™ AYARLAR"
+                android:text="⚙ AYARLAR"
                 android:textColor="#FFFFFF"
                 android:textSize="11sp"
                 android:textStyle="bold" />

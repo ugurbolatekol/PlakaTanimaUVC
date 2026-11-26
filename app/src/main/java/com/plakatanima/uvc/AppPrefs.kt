@@ -9,7 +9,7 @@ class AppPrefs(context: Context) {
         get() = prefs.getInt("speed_limit", 70)
         set(v) = prefs.edit().putInt("speed_limit", v).apply()
 
-    // 0: DÃ¼ÅŸÃ¼k, 1: Orta, 2: YÃ¼ksek
+    // 0: Düşük, 1: Orta, 2: Yüksek
     var adasSensitivity: Int
         get() = prefs.getInt("adas_sensitivity", 1)
         set(v) = prefs.edit().putInt("adas_sensitivity", v).apply()

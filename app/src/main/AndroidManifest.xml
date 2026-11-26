@@ -10,7 +10,7 @@
 
     <application
         android:allowBackup="true"
-        android:label="Plaka TanÄ±ma ADAS"
+        android:label="Plaka Tanıma ADAS"
         android:supportsRtl="true"
         android:theme="@style/Theme.AppCompat.NoActionBar">
 
