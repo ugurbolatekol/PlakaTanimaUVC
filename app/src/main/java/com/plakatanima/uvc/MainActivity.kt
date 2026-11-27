@@ -7,7 +7,9 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.*
+import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
@@ -103,6 +105,51 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
     ) {
         initUvcCamera()
         startGpsSpeed()
+        scanAndSelectAttachedUsbCamera()
+    }
+
+    private val uvcStateCallback = object : ICameraHelper.StateCallback {
+        override fun onAttach(device: UsbDevice) {
+            runOnUiThread { tvCameraStatus.text = "● USB kamera algılandı..." }
+            cameraHelper?.selectDevice(device)
+        }
+
+        override fun onDeviceOpen(device: UsbDevice, isFirstOpen: Boolean) {
+            cameraHelper?.openCamera()
+        }
+
+        override fun onCameraOpen(device: UsbDevice) {
+            val size = cameraHelper?.previewSize
+            if (size != null) {
+                previewWidth = size.width
+                previewHeight = size.height
+            }
+            cameraHelper?.startPreview()
+            surfaceView.holder.surface?.let {
+                if (it.isValid) cameraHelper?.addSurface(it, false)
+            }
+            cameraHelper?.setFrameCallback(IFrameCallback { frame ->
+                handleUvcFrame(frame, previewWidth, previewHeight)
+            }, UVCCamera.PIXEL_FORMAT_NV21)
+
+            runOnUiThread {
+                tvCameraStatus.text = "● USB AKTİF (${previewWidth}x${previewHeight})"
+            }
+        }
+
+        override fun onCameraClose(device: UsbDevice) {
+            runOnUiThread { tvCameraStatus.text = "● USB kamera kapatıldı" }
+        }
+
+        override fun onDeviceClose(device: UsbDevice) {}
+
+        override fun onDetach(device: UsbDevice) {
+            runOnUiThread { tvCameraStatus.text = "● USB kamera çıkarıldı" }
+        }
+
+        override fun onCancel(device: UsbDevice) {
+            runOnUiThread { tvCameraStatus.text = "● USB izni reddedildi" }
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -151,16 +198,32 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
             }
         })
 
+        initUvcCamera()
+
         val needed = arrayOf(Manifest.permission.CAMERA, Manifest.permission.ACCESS_FINE_LOCATION)
         val missing = needed.filter {
             ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
         }
         if (missing.isEmpty()) {
-            initUvcCamera()
             startGpsSpeed()
+            scanAndSelectAttachedUsbCamera()
         } else {
             permissionLauncher.launch(missing.toTypedArray())
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        initUvcCamera()
+        cameraHelper?.setStateCallback(uvcStateCallback)
+        scanAndSelectAttachedUsbCamera()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        try {
+            cameraHelper?.closeCamera()
+        } catch (_: Exception) {}
     }
 
     override fun onInit(status: Int) {
@@ -192,49 +255,25 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
     private fun initUvcCamera() {
         if (cameraHelper != null) return
         cameraHelper = CameraHelper().apply {
-            setStateCallback(object : ICameraHelper.StateCallback {
-                override fun onAttach(device: UsbDevice) {
-                    runOnUiThread { tvCameraStatus.text = "● USB kamera algılandı..." }
-                    selectDevice(device)
-                }
+            setStateCallback(uvcStateCallback)
+        }
+    }
 
-                override fun onDeviceOpen(device: UsbDevice, isFirstOpen: Boolean) {
-                    openCamera()
-                }
+    private fun scanAndSelectAttachedUsbCamera() {
+        val helper = cameraHelper ?: return
+        val usbManager = getSystemService(Context.USB_SERVICE) as? UsbManager ?: return
+        val attached = usbManager.deviceList?.values?.firstOrNull { dev ->
+            dev.interfaceCount > 0 && (0 until dev.interfaceCount).any { idx ->
+                val cls = dev.getInterface(idx).interfaceClass
+                cls == UsbConstants.USB_CLASS_VIDEO ||
+                    cls == UsbConstants.USB_CLASS_MISC ||
+                    cls == 239
+            }
+        } ?: usbManager.deviceList?.values?.firstOrNull()
 
-                override fun onCameraOpen(device: UsbDevice) {
-                    val size = previewSize
-                    if (size != null) {
-                        previewWidth = size.width
-                        previewHeight = size.height
-                    }
-                    startPreview()
-                    surfaceView.holder.surface?.let {
-                        if (it.isValid) addSurface(it, false)
-                    }
-                    setFrameCallback(IFrameCallback { frame ->
-                        handleUvcFrame(frame, previewWidth, previewHeight)
-                    }, UVCCamera.PIXEL_FORMAT_NV21)
-
-                    runOnUiThread {
-                        tvCameraStatus.text = "● USB AKTİF (${previewWidth}x${previewHeight})"
-                    }
-                }
-
-                override fun onCameraClose(device: UsbDevice) {
-                    runOnUiThread { tvCameraStatus.text = "● USB kamera kapatıldı" }
-                }
-
-                override fun onDeviceClose(device: UsbDevice) {}
-
-                override fun onDetach(device: UsbDevice) {
-                    runOnUiThread { tvCameraStatus.text = "● USB kamera çıkarıldı" }
-                }
-
-                override fun onCancel(device: UsbDevice) {
-                    runOnUiThread { tvCameraStatus.text = "● USB izni reddedildi" }
-                }
-            })
+        if (attached != null) {
+            runOnUiThread { tvCameraStatus.text = "● USB cihaz bulundu, bağlanıyor..." }
+            helper.selectDevice(attached)
         }
     }
 
@@ -250,10 +289,8 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
             frame.get(bytes)
             latestNv21Frame = bytes
 
-            // 1. Düşük Hızda Yaya / Engel Hareket Algılama (Sıfır Yapay Zeka Yükü)
             checkLowSpeedPedestrianMotion(bytes, width, height)
 
-            // 2. Çevrimdışı ML Kit Plaka Tanıma
             val image = InputImage.fromByteArray(bytes, width, height, 0, InputImage.IMAGE_FORMAT_NV21)
             val roiLeft = (width * 0.15f).toInt()
             val roiRight = (width * 0.85f).toInt()
@@ -267,7 +304,6 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
                         val box = block.boundingBox ?: continue
                         val cx = box.centerX()
                         val cy = box.centerY()
-                        // Sadece Akıllı Tarama Alanı (ROI) içindeki plakaları kabul et
                         if (cx !in roiLeft..roiRight || cy !in roiTop..roiBottom) continue
 
                         val plate = TurkishPlateParser.parse(block.text)
@@ -287,7 +323,6 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
                         }
                     }
 
-                    // Işıklarda dururken öndeki aracın hareket ettiğini algıla
                     if (!foundAnyPlate && wasStoppedWithPlate && currentSpeedKmh <= 2) {
                         if (System.currentTimeMillis() - lastPlateSeenTime > 2000) {
                             wasStoppedWithPlate = false
@@ -348,9 +383,9 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
         }
         val ratio = changed.toFloat() / samples.size.toFloat()
         val threshold = when (prefs.adasSensitivity) {
-            0 -> 0.22f // Düşük
-            2 -> 0.10f // Yüksek
-            else -> 0.15f // Orta
+            0 -> 0.22f
+            2 -> 0.10f
+            else -> 0.15f
         }
 
         val now = System.currentTimeMillis()
@@ -385,7 +420,6 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
         tvPlateCity.text = city.ifEmpty { "TÜRKİYE" }
         tvPlateTime.text = "Son Tespit: $nowStr"
 
-        // Yakın Takip Uyarısı (Hız >= 40 km/s ve plaka ekranda çok büyük görünüyorsa)
         val closeThreshold = when (prefs.adasSensitivity) {
             0 -> 0.24f
             2 -> 0.15f
