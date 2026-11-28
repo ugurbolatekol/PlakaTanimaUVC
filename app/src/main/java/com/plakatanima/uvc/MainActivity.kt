@@ -110,12 +110,24 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
 
     private val uvcStateCallback = object : ICameraHelper.StateCallback {
         override fun onAttach(device: UsbDevice) {
-            runOnUiThread { tvCameraStatus.text = "● USB kamera algılandı..." }
+            if (!isVideoUsbDevice(device)) return
+            runOnUiThread {
+                tvCameraStatus.text = "● USB kamera algılandı (${device.productName ?: "UVC"})..."
+            }
             cameraHelper?.selectDevice(device)
         }
 
         override fun onDeviceOpen(device: UsbDevice, isFirstOpen: Boolean) {
+            runOnUiThread { tvCameraStatus.text = "● USB cihaz açılıyor..." }
             cameraHelper?.openCamera()
+            mainHandler.postDelayed({
+                try {
+                    cameraHelper?.startPreview()
+                    surfaceView.holder.surface?.let {
+                        if (it.isValid) cameraHelper?.addSurface(it, false)
+                    }
+                } catch (_: Exception) {}
+            }, 600)
         }
 
         override fun onCameraOpen(device: UsbDevice) {
@@ -144,7 +156,9 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
         override fun onDeviceClose(device: UsbDevice) {}
 
         override fun onDetach(device: UsbDevice) {
-            runOnUiThread { tvCameraStatus.text = "● USB kamera çıkarıldı" }
+            if (isVideoUsbDevice(device)) {
+                runOnUiThread { tvCameraStatus.text = "● USB kamera çıkarıldı" }
+            }
         }
 
         override fun onCancel(device: UsbDevice) {
@@ -190,11 +204,15 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
 
         surfaceView.holder.addCallback(object : SurfaceHolder.Callback {
             override fun surfaceCreated(holder: SurfaceHolder) {
-                cameraHelper?.addSurface(holder.surface, false)
+                try {
+                    cameraHelper?.addSurface(holder.surface, false)
+                } catch (_: Exception) {}
             }
             override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {}
             override fun surfaceDestroyed(holder: SurfaceHolder) {
-                cameraHelper?.removeSurface(holder.surface)
+                try {
+                    cameraHelper?.removeSurface(holder.surface)
+                } catch (_: Exception) {}
             }
         })
 
@@ -221,6 +239,7 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
 
     override fun onPause() {
         super.onPause()
+        mainHandler.removeCallbacksAndMessages(null)
         try {
             cameraHelper?.closeCamera()
         } catch (_: Exception) {}
@@ -259,21 +278,39 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
         }
     }
 
+    private fun isVideoUsbDevice(dev: UsbDevice): Boolean {
+        val nameLower = (dev.productName ?: "").lowercase(Locale.ROOT)
+        if (nameLower.contains("audio") || nameLower.contains("mic") || nameLower.contains("sound")) {
+            return false
+        }
+        if (dev.deviceClass == UsbConstants.USB_CLASS_VIDEO) return true
+        for (i in 0 until dev.interfaceCount) {
+            val cls = dev.getInterface(i).interfaceClass
+            if (cls == UsbConstants.USB_CLASS_VIDEO) return true
+        }
+        return nameLower.contains("cam") || nameLower.contains("uvc") || nameLower.contains("dvr") || nameLower.contains("fvision")
+    }
+
     private fun scanAndSelectAttachedUsbCamera() {
         val helper = cameraHelper ?: return
         val usbManager = getSystemService(Context.USB_SERVICE) as? UsbManager ?: return
-        val attached = usbManager.deviceList?.values?.firstOrNull { dev ->
-            dev.interfaceCount > 0 && (0 until dev.interfaceCount).any { idx ->
-                val cls = dev.getInterface(idx).interfaceClass
-                cls == UsbConstants.USB_CLASS_VIDEO ||
-                    cls == UsbConstants.USB_CLASS_MISC ||
-                    cls == 239
-            }
-        } ?: usbManager.deviceList?.values?.firstOrNull()
+        val devices = usbManager.deviceList?.values?.toList().orEmpty()
+        val videoDevice = devices.firstOrNull { isVideoUsbDevice(it) }
 
-        if (attached != null) {
-            runOnUiThread { tvCameraStatus.text = "● USB cihaz bulundu, bağlanıyor..." }
-            helper.selectDevice(attached)
+        if (videoDevice != null) {
+            runOnUiThread {
+                tvCameraStatus.text = "● USB kamera bulundu (${videoDevice.productName ?: "UVC"}), bağlanıyor..."
+            }
+            helper.selectDevice(videoDevice)
+        } else {
+            val summary = devices.joinToString(", ") { it.productName ?: "USB#${it.deviceId}" }
+            runOnUiThread {
+                tvCameraStatus.text = if (summary.isEmpty()) {
+                    "● USB kamera bekleniyor..."
+                } else {
+                    "● Video USB bulunamadı ($summary)"
+                }
+            }
         }
     }
 
