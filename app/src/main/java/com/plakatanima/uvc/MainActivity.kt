@@ -3,13 +3,9 @@ package com.plakatanima.uvc
 import android.Manifest
 import android.app.AlertDialog
 import android.app.PictureInPictureParams
-import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.*
-import android.hardware.usb.UsbConstants
-import android.hardware.usb.UsbDevice
-import android.hardware.usb.UsbManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
@@ -19,33 +15,31 @@ import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.util.Rational
-import android.view.SurfaceHolder
-import android.view.SurfaceView
+import android.util.Size
 import android.view.View
 import android.widget.*
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.camera.core.*
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
-import com.herohan.uvcapp.CameraHelper
-import com.herohan.uvcapp.ICameraHelper
-import com.serenegiant.usb.IFrameCallback
-import com.serenegiant.usb.UVCCamera
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
-import java.nio.ByteBuffer
 import java.text.SimpleDateFormat
 import java.util.*
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitListener {
 
-    private lateinit var surfaceView: SurfaceView
+    private lateinit var previewView: PreviewView
     private lateinit var plateOverlay: PlateOverlayView
     private lateinit var nightModeOverlay: View
     private lateinit var hudContainer: View
@@ -60,9 +54,11 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
     private lateinit var tvPlateCity: TextView
     private lateinit var tvPlateTime: TextView
     private lateinit var plateCardContainer: LinearLayout
+    private lateinit var btnZoom: Button
 
     private lateinit var prefs: AppPrefs
-    private var cameraHelper: ICameraHelper? = null
+    private lateinit var cameraExecutor: ExecutorService
+    private var boundCamera: androidx.camera.core.Camera? = null
     private var locationManager: LocationManager? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
@@ -84,11 +80,8 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
     private var lastPedAlertTime = 0L
 
     private var currentSpeedKmh = 0
-    private var previewWidth = 1280
-    private var previewHeight = 720
-
-    @Volatile
-    private var latestNv21Frame: ByteArray? = null
+    private val zoomLevels = listOf(1.0f, 1.5f, 2.0f)
+    private var zoomIndex = 0
     private var prevPedSamples: IntArray? = null
 
     private val clearOverlayRunnable = Runnable {
@@ -103,67 +96,8 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
-        initUvcCamera()
+        startPhoneCamera()
         startGpsSpeed()
-        scanAndSelectAttachedUsbCamera()
-    }
-
-    private val uvcStateCallback = object : ICameraHelper.StateCallback {
-        override fun onAttach(device: UsbDevice) {
-            if (!isVideoUsbDevice(device)) return
-            runOnUiThread {
-                tvCameraStatus.text = "● USB kamera algılandı (${device.productName ?: "UVC"})..."
-            }
-            cameraHelper?.selectDevice(device)
-        }
-
-        override fun onDeviceOpen(device: UsbDevice, isFirstOpen: Boolean) {
-            runOnUiThread { tvCameraStatus.text = "● USB cihaz açılıyor..." }
-            cameraHelper?.openCamera()
-            mainHandler.postDelayed({
-                try {
-                    cameraHelper?.startPreview()
-                    surfaceView.holder.surface?.let {
-                        if (it.isValid) cameraHelper?.addSurface(it, false)
-                    }
-                } catch (_: Exception) {}
-            }, 600)
-        }
-
-        override fun onCameraOpen(device: UsbDevice) {
-            val size = cameraHelper?.previewSize
-            if (size != null) {
-                previewWidth = size.width
-                previewHeight = size.height
-            }
-            cameraHelper?.startPreview()
-            surfaceView.holder.surface?.let {
-                if (it.isValid) cameraHelper?.addSurface(it, false)
-            }
-            cameraHelper?.setFrameCallback(IFrameCallback { frame ->
-                handleUvcFrame(frame, previewWidth, previewHeight)
-            }, UVCCamera.PIXEL_FORMAT_NV21)
-
-            runOnUiThread {
-                tvCameraStatus.text = "● USB AKTİF (${previewWidth}x${previewHeight})"
-            }
-        }
-
-        override fun onCameraClose(device: UsbDevice) {
-            runOnUiThread { tvCameraStatus.text = "● USB kamera kapatıldı" }
-        }
-
-        override fun onDeviceClose(device: UsbDevice) {}
-
-        override fun onDetach(device: UsbDevice) {
-            if (isVideoUsbDevice(device)) {
-                runOnUiThread { tvCameraStatus.text = "● USB kamera çıkarıldı" }
-            }
-        }
-
-        override fun onCancel(device: UsbDevice) {
-            runOnUiThread { tvCameraStatus.text = "● USB izni reddedildi" }
-        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -172,8 +106,9 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
 
         prefs = AppPrefs(this)
         tts = TextToSpeech(this, this)
+        cameraExecutor = Executors.newSingleThreadExecutor()
 
-        surfaceView = findViewById(R.id.surfaceView)
+        previewView = findViewById(R.id.previewView)
         plateOverlay = findViewById(R.id.plateOverlay)
         nightModeOverlay = findViewById(R.id.nightModeOverlay)
         hudContainer = findViewById(R.id.hudContainer)
@@ -188,8 +123,17 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
         tvPlateCity = findViewById(R.id.tvPlateCity)
         tvPlateTime = findViewById(R.id.tvPlateTime)
         plateCardContainer = findViewById(R.id.plateCardContainer)
+        btnZoom = findViewById(R.id.btnZoom)
 
         applyUiPrefs()
+
+        btnZoom.setOnClickListener {
+            zoomIndex = (zoomIndex + 1) % zoomLevels.size
+            val z = zoomLevels[zoomIndex]
+            boundCamera?.cameraControl?.setZoomRatio(z)
+            btnZoom.text = "🔍 ${z}x"
+            updateBadges()
+        }
 
         findViewById<Button>(R.id.btnSnapshot).setOnClickListener {
             captureEvidenceSnapshot(lastPlateText.ifEmpty { "MANUEL" })
@@ -202,47 +146,16 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
         findViewById<Button>(R.id.btnPip).setOnClickListener { enterPipMode() }
         findViewById<Button>(R.id.btnSettings).setOnClickListener { showSettingsDialog() }
 
-        surfaceView.holder.addCallback(object : SurfaceHolder.Callback {
-            override fun surfaceCreated(holder: SurfaceHolder) {
-                try {
-                    cameraHelper?.addSurface(holder.surface, false)
-                } catch (_: Exception) {}
-            }
-            override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {}
-            override fun surfaceDestroyed(holder: SurfaceHolder) {
-                try {
-                    cameraHelper?.removeSurface(holder.surface)
-                } catch (_: Exception) {}
-            }
-        })
-
-        initUvcCamera()
-
         val needed = arrayOf(Manifest.permission.CAMERA, Manifest.permission.ACCESS_FINE_LOCATION)
         val missing = needed.filter {
             ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
         }
         if (missing.isEmpty()) {
+            startPhoneCamera()
             startGpsSpeed()
-            scanAndSelectAttachedUsbCamera()
         } else {
             permissionLauncher.launch(missing.toTypedArray())
         }
-    }
-
-    override fun onResume() {
-        super.onResume()
-        initUvcCamera()
-        cameraHelper?.setStateCallback(uvcStateCallback)
-        scanAndSelectAttachedUsbCamera()
-    }
-
-    override fun onPause() {
-        super.onPause()
-        mainHandler.removeCallbacksAndMessages(null)
-        try {
-            cameraHelper?.closeCamera()
-        } catch (_: Exception) {}
     }
 
     override fun onInit(status: Int) {
@@ -268,73 +181,85 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
             2 -> "YÜKSEK"
             else -> "ORTA"
         }
-        tvAdasBadge.text = "HAFİF ADAS: $sensText"
+        tvAdasBadge.text = "ADAS: $sensText"
     }
 
-    private fun initUvcCamera() {
-        if (cameraHelper != null) return
-        cameraHelper = CameraHelper().apply {
-            setStateCallback(uvcStateCallback)
-        }
+    private fun updateBadges() {
+        val gpsText = if (tvGpsBadge.text.contains("AKTİF")) "GPS: AKTİF" else "GPS: ARANIYOR"
+        tvGpsBadge.text = "$gpsText | ZOOM: ${zoomLevels[zoomIndex]}x"
     }
 
-    private fun isVideoUsbDevice(dev: UsbDevice): Boolean {
-        val nameLower = (dev.productName ?: "").lowercase(Locale.ROOT)
-        if (nameLower.contains("audio") || nameLower.contains("mic") || nameLower.contains("sound")) {
-            return false
+    private fun startPhoneCamera() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            tvCameraStatus.text = "● Kamera izni bekleniyor..."
+            return
         }
-        if (dev.deviceClass == UsbConstants.USB_CLASS_VIDEO) return true
-        for (i in 0 until dev.interfaceCount) {
-            val cls = dev.getInterface(i).interfaceClass
-            if (cls == UsbConstants.USB_CLASS_VIDEO) return true
-        }
-        return nameLower.contains("cam") || nameLower.contains("uvc") || nameLower.contains("dvr") || nameLower.contains("fvision")
-    }
 
-    private fun scanAndSelectAttachedUsbCamera() {
-        val helper = cameraHelper ?: return
-        val usbManager = getSystemService(Context.USB_SERVICE) as? UsbManager ?: return
-        val devices = usbManager.deviceList?.values?.toList().orEmpty()
-        val videoDevice = devices.firstOrNull { isVideoUsbDevice(it) }
+        val cameraProviderFuture = ProcessCameraProvider.getInstance(this)
+        cameraProviderFuture.addListener({
+            try {
+                val cameraProvider = cameraProviderFuture.get()
+                val preview = Preview.Builder()
+                    .build()
+                    .also { it.setSurfaceProvider(previewView.surfaceProvider) }
 
-        if (videoDevice != null) {
-            runOnUiThread {
-                tvCameraStatus.text = "● USB kamera bulundu (${videoDevice.productName ?: "UVC"}), bağlanıyor..."
+                val imageAnalyzer = ImageAnalysis.Builder()
+                    .setTargetResolution(Size(1280, 720))
+                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                    .build()
+                    .also { analysis ->
+                        analysis.setAnalyzer(cameraExecutor) { imageProxy ->
+                            analyzeCameraFrame(imageProxy)
+                        }
+                    }
+
+                cameraProvider.unbindAll()
+                boundCamera = cameraProvider.bindToLifecycle(
+                    this,
+                    CameraSelector.DEFAULT_BACK_CAMERA,
+                    preview,
+                    imageAnalyzer
+                )
+                boundCamera?.cameraControl?.setZoomRatio(zoomLevels[zoomIndex])
+                tvCameraStatus.text = "● ARKA KAMERA AKTİF (1280x720 HD)"
+            } catch (e: Exception) {
+                tvCameraStatus.text = "● Kamera hatası: ${e.message}"
             }
-            helper.selectDevice(videoDevice)
-        } else {
-            val summary = devices.joinToString(", ") { it.productName ?: "USB#${it.deviceId}" }
-            runOnUiThread {
-                tvCameraStatus.text = if (summary.isEmpty()) {
-                    "● USB kamera bekleniyor..."
-                } else {
-                    "● Video USB bulunamadı ($summary)"
-                }
-            }
-        }
+        }, ContextCompat.getMainExecutor(this))
     }
 
-    private fun handleUvcFrame(frame: ByteBuffer, width: Int, height: Int) {
+    @androidx.annotation.OptIn(ExperimentalGetImage::class)
+    private fun analyzeCameraFrame(imageProxy: ImageProxy) {
         val now = System.currentTimeMillis()
-        if (now - lastAnalyzedTime < 420 || !isProcessing.compareAndSet(false, true)) {
+        if (now - lastAnalyzedTime < 350 || !isProcessing.compareAndSet(false, true)) {
+            imageProxy.close()
             return
         }
         lastAnalyzedTime = now
 
+        val mediaImage = imageProxy.image
+        if (mediaImage == null) {
+            isProcessing.set(false)
+            imageProxy.close()
+            return
+        }
+
         try {
-            val bytes = ByteArray(frame.remaining())
-            frame.get(bytes)
-            latestNv21Frame = bytes
+            val rotation = imageProxy.imageInfo.rotationDegrees
+            checkPedestrianMotionFromPlane(imageProxy)
 
-            checkLowSpeedPedestrianMotion(bytes, width, height)
+            val inputImage = InputImage.fromMediaImage(mediaImage, rotation)
+            val imgW = if (rotation == 90 || rotation == 270) imageProxy.height else imageProxy.width
+            val imgH = if (rotation == 90 || rotation == 270) imageProxy.width else imageProxy.height
 
-            val image = InputImage.fromByteArray(bytes, width, height, 0, InputImage.IMAGE_FORMAT_NV21)
-            val roiLeft = (width * 0.15f).toInt()
-            val roiRight = (width * 0.85f).toInt()
-            val roiTop = (height * 0.22f).toInt()
-            val roiBottom = (height * 0.86f).toInt()
+            val roiLeft = (imgW * 0.12f).toInt()
+            val roiRight = (imgW * 0.88f).toInt()
+            val roiTop = (imgH * 0.20f).toInt()
+            val roiBottom = (imgH * 0.88f).toInt()
 
-            recognizer.process(image)
+            recognizer.process(inputImage)
                 .addOnSuccessListener { visionText ->
                     var foundAnyPlate = false
                     for (block in visionText.textBlocks) {
@@ -346,15 +271,15 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
                         val plate = TurkishPlateParser.parse(block.text)
                         if (plate != null) {
                             foundAnyPlate = true
-                            val scaleX = plateOverlay.width.toFloat() / width.toFloat()
-                            val scaleY = plateOverlay.height.toFloat() / height.toFloat()
+                            val scaleX = plateOverlay.width.toFloat() / imgW.toFloat()
+                            val scaleY = plateOverlay.height.toFloat() / imgH.toFloat()
                             val mappedRect = RectF(
                                 box.left * scaleX - 10f,
                                 box.top * scaleY - 6f,
                                 box.right * scaleX + 10f,
                                 box.bottom * scaleY + 6f
                             )
-                            val plateWidthRatio = box.width().toFloat() / width.toFloat()
+                            val plateWidthRatio = box.width().toFloat() / imgW.toFloat()
                             runOnUiThread { onPlateDetected(plate, mappedRect, plateWidthRatio) }
                             break
                         }
@@ -372,28 +297,36 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
                 }
                 .addOnCompleteListener {
                     isProcessing.set(false)
+                    imageProxy.close()
                 }
         } catch (_: Exception) {
             isProcessing.set(false)
+            imageProxy.close()
         }
     }
 
-    private fun checkLowSpeedPedestrianMotion(nv21: ByteArray, w: Int, h: Int) {
+    private fun checkPedestrianMotionFromPlane(imageProxy: ImageProxy) {
         if (currentSpeedKmh > 15) {
             prevPedSamples = null
             runOnUiThread { plateOverlay.updatePedestrianZone(false, false) }
             return
         }
 
+        val yPlane = imageProxy.planes[0]
+        val buffer = yPlane.buffer
+        val rowStride = yPlane.rowStride
+        val w = imageProxy.width
+        val h = imageProxy.height
+
         val startX = (w * 0.22f).toInt()
         val endX = (w * 0.78f).toInt()
         val startY = (h * 0.56f).toInt()
         val endY = (h * 0.90f).toInt()
-        val step = 12
+        val step = 14
 
         val cols = (endX - startX) / step
         val rows = (endY - startY) / step
-        if (cols <= 0 || rows <= 0 || nv21.size < w * h) return
+        if (cols <= 0 || rows <= 0) return
 
         val samples = IntArray(cols * rows)
         var idx = 0
@@ -401,7 +334,10 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
         while (y < endY && idx < samples.size) {
             var x = startX
             while (x < endX && idx < samples.size) {
-                samples[idx++] = nv21[y * w + x].toInt() and 0xFF
+                val pos = y * rowStride + x
+                if (pos < buffer.limit()) {
+                    samples[idx++] = buffer.get(pos).toInt() and 0xFF
+                }
                 x += step
             }
             y += step
@@ -501,19 +437,13 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
     }
 
     private fun captureEvidenceSnapshot(plateTag: String) {
-        val nv21 = latestNv21Frame
-        if (nv21 == null) {
+        val rawBmp = previewView.bitmap
+        if (rawBmp == null) {
             Toast.makeText(this, "Kamera görüntüsü henüz hazır değil", Toast.LENGTH_SHORT).show()
             return
         }
         try {
-            val yuvImage = YuvImage(nv21, ImageFormat.NV21, previewWidth, previewHeight, null)
-            val baos = ByteArrayOutputStream()
-            yuvImage.compressToJpeg(Rect(0, 0, previewWidth, previewHeight), 85, baos)
-            val jpegBytes = baos.toByteArray()
-            val bmp = BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size)
-                .copy(Bitmap.Config.ARGB_8888, true)
-
+            val bmp = rawBmp.copy(Bitmap.Config.ARGB_8888, true)
             val canvas = Canvas(bmp)
             val barPaint = Paint().apply { color = Color.parseColor("#BB000000") }
             val txtPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -529,7 +459,7 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
             val safePlate = plateTag.replace(" ", "_")
             val outFile = File(dir, "SNAP_${fileDateFormat.format(Date())}_$safePlate.jpg")
             FileOutputStream(outFile).use { fos ->
-                bmp.compress(Bitmap.CompressFormat.JPEG, 82, fos)
+                bmp.compress(Bitmap.CompressFormat.JPEG, 85, fos)
             }
             bmp.recycle()
             Toast.makeText(this, "Kanıt fotoğrafı kaydedildi: ${outFile.name}", Toast.LENGTH_SHORT).show()
@@ -552,7 +482,7 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
         val content = if (lines.isEmpty()) {
             "Henüz kaydedilmiş plaka yok.\n\nKaydedilen Kanıt Fotoğrafı: $snapCount adet"
         } else {
-            "Kanıt Fotoğrafı: $snapCount adet\nKlasör: Android/data/com.plakatanima.uvc/files/Pictures\n\n" +
+            "Kanıt Fotoğrafı: $snapCount adet\n\n" +
                     lines.joinToString("\n") { it.replace(";", "  |  ") }
         }
 
@@ -631,7 +561,7 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
             isChecked = prefs.ttsEnabled
         }
         val cbAutoStart = CheckBox(this).apply {
-            text = "TS10 Açılışında Otomatik Başlat"
+            text = "Açılışta Otomatik Başlat"
             isChecked = prefs.autoStart
         }
         val cbAutoSnap = CheckBox(this).apply {
@@ -704,7 +634,8 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
 
     private fun startGpsSpeed() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
-            != PackageManager.PERMISSION_GRANTED) return
+            != PackageManager.PERMISSION_GRANTED
+        ) return
         try {
             locationManager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
             locationManager?.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 1f, this)
@@ -714,7 +645,7 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
     override fun onLocationChanged(location: Location) {
         currentSpeedKmh = (location.speed * 3.6f).roundToInt()
         tvSpeed.text = currentSpeedKmh.toString()
-        tvGpsBadge.text = "GPS: AKTİF | SD DVR: OTO"
+        tvGpsBadge.text = "GPS: AKTİF | ZOOM: ${zoomLevels[zoomIndex]}x"
 
         if (currentSpeedKmh > prefs.speedLimit) {
             tvSpeed.setTextColor(Color.parseColor("#FF5252"))
@@ -732,8 +663,7 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
     override fun onDestroy() {
         super.onDestroy()
         locationManager?.removeUpdates(this)
-        cameraHelper?.release()
-        cameraHelper = null
+        cameraExecutor.shutdown()
         recognizer.close()
         tts?.stop()
         tts?.shutdown()
