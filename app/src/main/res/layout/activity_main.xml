@@ -1,58 +1,54 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/rootContainer"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#000000">
+    android:background="#000000"
+    android:keepScreenOn="true">
 
-    <!-- USB UVC Canlı Görüntü -->
-    <SurfaceView
-        android:id="@+id/surfaceView"
+    <androidx.camera.view.PreviewView
+        android:id="@+id/previewView"
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
-    <!-- Tarama Alanı, Plaka Çerçevesi ve Yaya Bölgesi Katmanı -->
     <com.plakatanima.uvc.PlateOverlayView
         android:id="@+id/plateOverlay"
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
-    <!-- Gece Modu Karartma Katmanı -->
     <View
         android:id="@+id/nightModeOverlay"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="#55000000"
+        android:background="#66000000"
         android:visibility="gone" />
 
-    <!-- Tüm HUD Elemanları (PiP modunda gizlenir) -->
-    <FrameLayout
+    <RelativeLayout
         android:id="@+id/hudContainer"
         android:layout_width="match_parent"
-        android:layout_height="match_parent">
+        android:layout_height="match_parent"
+        android:padding="12dp">
 
-        <!-- Sol Üst: Durum + Son Okunanlar -->
         <LinearLayout
+            android:id="@+id/topLeftBox"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_gravity="top|start"
-            android:layout_margin="12dp"
+            android:layout_alignParentStart="true"
+            android:layout_alignParentTop="true"
             android:orientation="vertical">
 
             <LinearLayout
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:background="@drawable/bg_hud_card"
+                android:background="@drawable/hud_panel_bg"
                 android:orientation="vertical"
-                android:paddingHorizontal="12dp"
-                android:paddingVertical="7dp">
+                android:padding="10dp">
 
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="OTOMATİK PLAKA TANIMA &amp; ADAS (OFFLINE)"
+                    android:text="OTOMATİK PLAKA TANIMA &amp; ADAS PRO"
                     android:textColor="#00E5FF"
-                    android:textSize="11sp"
+                    android:textSize="12sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -60,62 +56,43 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:text="● USB kamera bekleniyor..."
+                    android:text="● Kamera başlatılıyor..."
                     android:textColor="#E0F7FA"
-                    android:textSize="11sp" />
+                    android:textSize="12sp" />
             </LinearLayout>
 
             <LinearLayout
-                android:layout_width="245dp"
+                android:layout_width="270dp"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:background="@drawable/bg_hud_card"
+                android:layout_marginTop="6dp"
+                android:background="@drawable/hud_panel_bg"
                 android:orientation="vertical"
-                android:padding="9dp">
+                android:padding="10dp">
 
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="SON OKUNAN PLAKALAR"
-                    android:textColor="#80DEEA"
-                    android:textSize="10sp"
+                    android:textColor="#00E5FF"
+                    android:textSize="11sp"
                     android:textStyle="bold" />
 
                 <TextView
                     android:id="@+id/tvHistory"
-                    android:layout_width="match_parent"
+                    android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
-                    android:fontFamily="monospace"
-                    android:lineSpacingExtra="2dp"
                     android:text="Henüz plaka okunmadı"
                     android:textColor="#FFFFFF"
-                    android:textSize="11sp" />
+                    android:textSize="12sp" />
             </LinearLayout>
         </LinearLayout>
 
-        <!-- Üst Orta: Canlı ADAS / Yaya / Takip Listesi Uyarı Şeridi -->
-        <TextView
-            android:id="@+id/tvAlertBanner"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_gravity="top|center_horizontal"
-            android:layout_marginTop="12dp"
-            android:background="@drawable/bg_alert_card"
-            android:paddingHorizontal="18dp"
-            android:paddingVertical="8dp"
-            android:text="⚠ DİKKAT: YAYA / HAREKET ALGILANDI"
-            android:textColor="#FFFFFF"
-            android:textSize="14sp"
-            android:textStyle="bold"
-            android:visibility="gone" />
-
-        <!-- Sağ Üst: Durum Etiketleri -->
         <LinearLayout
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_gravity="top|end"
-            android:layout_margin="12dp"
+            android:layout_alignParentTop="true"
+            android:layout_alignParentEnd="true"
             android:gravity="end"
             android:orientation="vertical">
 
@@ -123,107 +100,66 @@
                 android:id="@+id/tvGpsBadge"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:background="@drawable/bg_hud_card"
+                android:background="@drawable/hud_panel_bg"
                 android:paddingHorizontal="10dp"
-                android:paddingVertical="4dp"
-                android:text="GPS: ARANIYOR | SD DVR: OTO"
-                android:textColor="#A7FFEB"
-                android:textSize="10sp"
+                android:paddingVertical="5dp"
+                android:text="GPS: ARANIYOR | ZOOM: 1.0x"
+                android:textColor="#80DEEA"
+                android:textSize="11sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/tvAdasBadge"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:background="@drawable/bg_hud_card"
+                android:layout_marginTop="5dp"
+                android:background="@drawable/hud_panel_bg"
                 android:paddingHorizontal="10dp"
-                android:paddingVertical="4dp"
-                android:text="HAFİF ADAS: AÇIK"
-                android:textColor="#80D8FF"
-                android:textSize="10sp"
+                android:paddingVertical="5dp"
+                android:text="ADAS: ORTA"
+                android:textColor="#80DEEA"
+                android:textSize="11sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
-        <!-- Sol Alt: Anlık GPS Hız + Hız Limiti -->
-        <LinearLayout
+        <TextView
+            android:id="@+id/tvAlertBanner"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_gravity="bottom|start"
-            android:layout_margin="12dp"
-            android:background="@drawable/bg_hud_card"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingHorizontal="12dp"
-            android:paddingVertical="8dp">
+            android:layout_alignParentTop="true"
+            android:layout_centerHorizontal="true"
+            android:layout_marginTop="6dp"
+            android:background="#D50000"
+            android:paddingHorizontal="18dp"
+            android:paddingVertical="8dp"
+            android:text="⚠ UYARI"
+            android:textColor="#FFFFFF"
+            android:textSize="15sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
 
-            <TextView
-                android:id="@+id/tvSpeed"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="0"
-                android:textColor="#FFFFFF"
-                android:textSize="32sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="4dp"
-                android:layout_marginEnd="12dp"
-                android:text="km/s"
-                android:textColor="#00E5FF"
-                android:textSize="12sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/tvSpeedLimitSign"
-                android:layout_width="42dp"
-                android:layout_height="42dp"
-                android:background="@drawable/bg_speed_limit"
-                android:gravity="center"
-                android:text="70"
-                android:textColor="#111111"
-                android:textSize="15sp"
-                android:textStyle="bold" />
-        </LinearLayout>
-
-        <!-- Sağ Orta: Yapay Zeka TR Plaka Kartı -->
         <LinearLayout
             android:id="@+id/plateCardContainer"
-            android:layout_width="wrap_content"
+            android:layout_width="220dp"
             android:layout_height="wrap_content"
-            android:layout_gravity="center_vertical|end"
-            android:layout_marginEnd="12dp"
-            android:background="@drawable/bg_plate_glow"
-            android:gravity="center"
+            android:layout_alignParentEnd="true"
+            android:layout_centerVertical="true"
+            android:background="@drawable/hud_panel_bg"
             android:orientation="vertical"
             android:padding="10dp"
-            android:visibility="invisible">
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:letterSpacing="0.06"
-                android:text="YAPAY ZEKA TR PLAKA KARTI"
-                android:textColor="#00E5FF"
-                android:textSize="10sp"
-                android:textStyle="bold" />
+            android:visibility="gone">
 
             <LinearLayout
-                android:layout_width="wrap_content"
-                android:layout_height="48dp"
-                android:layout_marginTop="6dp"
-                android:background="@drawable/bg_tr_plate"
-                android:orientation="horizontal"
-                android:padding="2dp">
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="#FFFFFF"
+                android:orientation="horizontal">
 
                 <TextView
                     android:layout_width="26dp"
                     android:layout_height="match_parent"
-                    android:background="#003399"
-                    android:gravity="bottom|center_horizontal"
-                    android:paddingBottom="5dp"
+                    android:background="#0D47A1"
+                    android:gravity="center"
                     android:text="TR"
                     android:textColor="#FFFFFF"
                     android:textSize="11sp"
@@ -231,14 +167,13 @@
 
                 <TextView
                     android:id="@+id/tvDetectedPlate"
-                    android:layout_width="wrap_content"
-                    android:layout_height="match_parent"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
                     android:gravity="center"
-                    android:minWidth="165dp"
-                    android:paddingHorizontal="10dp"
+                    android:paddingVertical="4dp"
                     android:text="34 ABC 123"
-                    android:textColor="#111111"
-                    android:textSize="24sp"
+                    android:textColor="#000000"
+                    android:textSize="20sp"
                     android:textStyle="bold" />
             </LinearLayout>
 
@@ -246,71 +181,121 @@
                 android:id="@+id/tvPlateCity"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
+                android:layout_marginTop="6dp"
                 android:text="İSTANBUL"
-                android:textColor="#FFD54F"
-                android:textSize="12sp"
+                android:textColor="#00E5FF"
+                android:textSize="13sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/tvPlateTime"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Son Tespit: --:--:--"
-                android:textColor="#B2EBF2"
-                android:textSize="10sp" />
+                android:layout_marginTop="2dp"
+                android:text="Son Tespit: 00:00:00"
+                android:textColor="#B0BEC5"
+                android:textSize="11sp" />
         </LinearLayout>
 
-        <!-- Sağ Alt: Kontrol Butonları -->
+        <LinearLayout
+            android:id="@+id/speedBox"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_alignParentStart="true"
+            android:layout_alignParentBottom="true"
+            android:background="@drawable/hud_panel_bg"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="12dp"
+            android:paddingVertical="6dp">
+
+            <TextView
+                android:id="@+id/tvSpeed"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="0"
+                android:textColor="#FFFFFF"
+                android:textSize="30sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="4dp"
+                android:layout_marginEnd="10dp"
+                android:text="km/s"
+                android:textColor="#80DEEA"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/tvSpeedLimitSign"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:background="@drawable/speed_limit_bg"
+                android:gravity="center"
+                android:text="70"
+                android:textColor="#000000"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
         <LinearLayout
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_gravity="bottom|end"
-            android:layout_margin="12dp"
+            android:layout_alignParentEnd="true"
+            android:layout_alignParentBottom="true"
             android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnZoom"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/hud_btn_bg"
+                android:paddingHorizontal="10dp"
+                android:text="🔍 1.0x"
+                android:textColor="#FFFFFF"
+                android:textSize="11sp" />
 
             <Button
                 android:id="@+id/btnSnapshot"
                 android:layout_width="wrap_content"
-                android:layout_height="38dp"
+                android:layout_height="40dp"
                 android:layout_marginEnd="6dp"
-                android:background="@drawable/bg_hud_card"
+                android:background="@drawable/hud_btn_bg"
                 android:paddingHorizontal="10dp"
                 android:text="📷 FOTO"
                 android:textColor="#FFFFFF"
-                android:textSize="11sp"
-                android:textStyle="bold" />
+                android:textSize="11sp" />
 
             <Button
                 android:id="@+id/btnLogs"
                 android:layout_width="wrap_content"
-                android:layout_height="38dp"
+                android:layout_height="40dp"
                 android:layout_marginEnd="6dp"
-                android:background="@drawable/bg_hud_card"
+                android:background="@drawable/hud_btn_bg"
                 android:paddingHorizontal="10dp"
-                android:text="📁 KAYITLAR"
-                android:textColor="#80DEEA"
-                android:textSize="11sp"
-                android:textStyle="bold" />
+                android:text="📁 KAYIT"
+                android:textColor="#FFFFFF"
+                android:textSize="11sp" />
 
             <Button
                 android:id="@+id/btnNightMode"
                 android:layout_width="wrap_content"
-                android:layout_height="38dp"
+                android:layout_height="40dp"
                 android:layout_marginEnd="6dp"
-                android:background="@drawable/bg_hud_card"
+                android:background="@drawable/hud_btn_bg"
                 android:paddingHorizontal="10dp"
                 android:text="🌙 GECE"
-                android:textColor="#FFD54F"
-                android:textSize="11sp"
-                android:textStyle="bold" />
+                android:textColor="#FFFFFF"
+                android:textSize="11sp" />
 
             <Button
                 android:id="@+id/btnPip"
                 android:layout_width="wrap_content"
-                android:layout_height="38dp"
+                android:layout_height="40dp"
                 android:layout_marginEnd="6dp"
-                android:background="@drawable/bg_hud_card"
+                android:background="@drawable/hud_btn_bg"
                 android:paddingHorizontal="10dp"
                 android:text="PiP"
                 android:textColor="#00E5FF"
@@ -320,14 +305,13 @@
             <Button
                 android:id="@+id/btnSettings"
                 android:layout_width="wrap_content"
-                android:layout_height="38dp"
-                android:background="@drawable/bg_hud_card"
+                android:layout_height="40dp"
+                android:background="@drawable/hud_btn_bg"
                 android:paddingHorizontal="10dp"
-                android:text="⚙ AYARLAR"
+                android:text="⚙ AYAR"
                 android:textColor="#FFFFFF"
-                android:textSize="11sp"
-                android:textStyle="bold" />
+                android:textSize="11sp" />
         </LinearLayout>
 
-    </FrameLayout>
+    </RelativeLayout>
 </FrameLayout>
