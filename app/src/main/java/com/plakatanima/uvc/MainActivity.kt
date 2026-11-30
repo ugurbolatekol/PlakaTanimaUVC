@@ -40,6 +40,13 @@ import kotlin.math.roundToInt
 
 class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitListener {
 
+    data class DetectedPlateItem(
+        val plate: String,
+        val rect: RectF,
+        val widthRatio: Float,
+        val isWatchlisted: Boolean
+    )
+
     private lateinit var previewView: PreviewView
     private lateinit var plateOverlay: PlateOverlayView
     private lateinit var nightModeOverlay: View
@@ -66,6 +73,7 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
 
     private val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
     private val historyList = LinkedList<String>()
+    private val recentLoggedPlates = HashMap<String, Long>()
     private val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
     private val fullDateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
     private val fileDateFormat = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault())
@@ -207,7 +215,7 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
                     .also { it.setSurfaceProvider(previewView.surfaceProvider) }
 
                 val imageAnalyzer = ImageAnalysis.Builder()
-                    .setTargetResolution(Size(1280, 720))
+                    .setTargetResolution(Size(1920, 1080))
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .build()
                     .also { analysis ->
@@ -224,17 +232,45 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
                     imageAnalyzer
                 )
                 boundCamera?.cameraControl?.setZoomRatio(zoomLevels[zoomIndex])
-                tvCameraStatus.text = "● ARKA KAMERA AKTİF (1280x720 HD)"
+                tvCameraStatus.text = "● ARKA KAMERA AKTİF (ÇOKLU PLAKA)"
             } catch (e: Exception) {
                 tvCameraStatus.text = "● Kamera hatası: ${e.message}"
             }
         }, ContextCompat.getMainExecutor(this))
     }
 
+    private fun normalizeTurkishPlate(raw: String): String? {
+        val cleaned = raw.uppercase(Locale("tr", "TR"))
+            .replace("TR", " ")
+            .replace("İ", "I")
+            .replace("Ş", "S")
+            .replace("Ğ", "G")
+            .replace("Ü", "U")
+            .replace("Ö", "O")
+            .replace("Ç", "C")
+            .replace(Regex("[^A-Z0-9 ]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+
+        val compact = cleaned.replace(" ", "")
+        if (compact.length !in 5..9) return null
+
+        val match = Regex("^([0-9]{2})([A-Z]{1,3})([0-9]{2,4})$").find(compact) ?: return null
+        val codeStr = match.groupValues[1]
+        val letters = match.groupValues[2]
+        val digits = match.groupValues[3]
+
+        val provinceCode = codeStr.toIntOrNull() ?: return null
+        if (provinceCode !in 1..81) return null
+        if (TurkishCities.getCity("$codeStr $letters $digits").isEmpty()) return null
+
+        return "$codeStr $letters $digits"
+    }
+
     @androidx.annotation.OptIn(ExperimentalGetImage::class)
     private fun analyzeCameraFrame(imageProxy: ImageProxy) {
         val now = System.currentTimeMillis()
-        if (now - lastAnalyzedTime < 350 || !isProcessing.compareAndSet(false, true)) {
+        if (now - lastAnalyzedTime < 300 || !isProcessing.compareAndSet(false, true)) {
             imageProxy.close()
             return
         }
@@ -255,38 +291,49 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
             val imgW = if (rotation == 90 || rotation == 270) imageProxy.height else imageProxy.width
             val imgH = if (rotation == 90 || rotation == 270) imageProxy.width else imageProxy.height
 
-            val roiLeft = (imgW * 0.12f).toInt()
-            val roiRight = (imgW * 0.88f).toInt()
-            val roiTop = (imgH * 0.20f).toInt()
-            val roiBottom = (imgH * 0.88f).toInt()
+            val roiLeft = (imgW * 0.05f).toInt()
+            val roiRight = (imgW * 0.95f).toInt()
+            val roiTop = (imgH * 0.15f).toInt()
+            val roiBottom = (imgH * 0.92f).toInt()
 
             recognizer.process(inputImage)
                 .addOnSuccessListener { visionText ->
-                    var foundAnyPlate = false
+                    val candidates = ArrayList<String>()
+                    val boxes = ArrayList<RectF>()
+                    val widths = ArrayList<Float>()
+
                     for (block in visionText.textBlocks) {
                         val box = block.boundingBox ?: continue
                         val cx = box.centerX()
                         val cy = box.centerY()
                         if (cx !in roiLeft..roiRight || cy !in roiTop..roiBottom) continue
 
-                        val plate = TurkishPlateParser.parse(block.text)
-                        if (plate != null) {
-                            foundAnyPlate = true
-                            val scaleX = plateOverlay.width.toFloat() / imgW.toFloat()
-                            val scaleY = plateOverlay.height.toFloat() / imgH.toFloat()
-                            val mappedRect = RectF(
-                                box.left * scaleX - 10f,
-                                box.top * scaleY - 6f,
-                                box.right * scaleX + 10f,
-                                box.bottom * scaleY + 6f
-                            )
-                            val plateWidthRatio = box.width().toFloat() / imgW.toFloat()
-                            runOnUiThread { onPlateDetected(plate, mappedRect, plateWidthRatio) }
-                            break
-                        }
+                        val parsed = TurkishPlateParser.parse(block.text) ?: block.text
+                        val plate = normalizeTurkishPlate(parsed) ?: continue
+                        if (candidates.contains(plate)) continue
+
+                        val scaleX = plateOverlay.width.toFloat() / imgW.toFloat()
+                        val scaleY = plateOverlay.height.toFloat() / imgH.toFloat()
+                        val mappedRect = RectF(
+                            box.left * scaleX - 8f,
+                            box.top * scaleY - 5f,
+                            box.right * scaleX + 8f,
+                            box.bottom * scaleY + 5f
+                        )
+                        candidates.add(plate)
+                        boxes.add(mappedRect)
+                        widths.add(box.width().toFloat() / imgW.toFloat())
                     }
 
-                    if (!foundAnyPlate && wasStoppedWithPlate && currentSpeedKmh <= 2) {
+                    if (candidates.isNotEmpty()) {
+                        val items = candidates.indices.map { idx ->
+                            val p = candidates[idx]
+                            val watch = prefs.getWatchlist()
+                            val isWatch = watch.contains(p.replace(" ", "")) || watch.contains(p)
+                            DetectedPlateItem(p, boxes[idx], widths[idx], isWatch)
+                        }
+                        runOnUiThread { onMultiplePlatesDetected(items) }
+                    } else if (wasStoppedWithPlate && currentSpeedKmh <= 2) {
                         if (System.currentTimeMillis() - lastPlateSeenTime > 2000) {
                             wasStoppedWithPlate = false
                             runOnUiThread {
@@ -375,23 +422,32 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
         }
     }
 
-    private fun onPlateDetected(plate: String, rect: RectF, plateWidthRatio: Float) {
+    private fun onMultiplePlatesDetected(items: List<DetectedPlateItem>) {
         val now = System.currentTimeMillis()
         lastPlateSeenTime = now
         if (currentSpeedKmh <= 2) wasStoppedWithPlate = true
 
-        val city = TurkishCities.getCity(plate)
-        val watchlist = prefs.getWatchlist()
-        val isWatchlisted = watchlist.contains(plate.replace(" ", "")) || watchlist.contains(plate)
+        val primary = items.maxByOrNull { it.widthRatio } ?: items.first()
+        val city = TurkishCities.getCity(primary.plate)
 
-        plateOverlay.updateDetection(rect, if (city.isNotEmpty()) "$plate ($city)" else plate, isWatchlisted)
+        val overlayLabel = if (items.size > 1) {
+            "${items.size} Araç: ${items.joinToString(", ") { it.plate }}"
+        } else {
+            if (city.isNotEmpty()) "${primary.plate} ($city)" else primary.plate
+        }
+
+        plateOverlay.updateDetection(primary.rect, overlayLabel, primary.isWatchlisted)
         mainHandler.removeCallbacks(clearOverlayRunnable)
         mainHandler.postDelayed(clearOverlayRunnable, 1800)
 
         val nowStr = timeFormat.format(Date())
         plateCardContainer.visibility = View.VISIBLE
-        tvDetectedPlate.text = plate
-        tvPlateCity.text = city.ifEmpty { "TÜRKİYE" }
+        tvDetectedPlate.text = primary.plate
+        tvPlateCity.text = if (items.size > 1) {
+            "$city  •  Diğer: ${items.drop(1).joinToString(", ") { it.plate }}"
+        } else {
+            city.ifEmpty { "TÜRKİYE" }
+        }
         tvPlateTime.text = "Son Tespit: $nowStr"
 
         val closeThreshold = when (prefs.adasSensitivity) {
@@ -399,24 +455,29 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
             2 -> 0.15f
             else -> 0.19f
         }
-        if (currentSpeedKmh >= 40 && plateWidthRatio > closeThreshold) {
+        if (currentSpeedKmh >= 40 && primary.widthRatio > closeThreshold) {
             showAlertBanner("⚠ YAKIN TAKİP MESAFESİ!")
             speak("Takip mesafesine dikkat")
         }
 
-        if (plate != lastPlateText) {
-            lastPlateText = plate
-            val line = if (city.isNotEmpty()) "$nowStr • $plate ($city)" else "$nowStr • $plate"
+        for (item in items) {
+            val prevTime = recentLoggedPlates[item.plate] ?: 0L
+            if (now - prevTime < 4000) continue
+            recentLoggedPlates[item.plate] = now
+
+            val itemCity = TurkishCities.getCity(item.plate)
+            lastPlateText = item.plate
+            val line = if (itemCity.isNotEmpty()) "$nowStr • ${item.plate} ($itemCity)" else "$nowStr • ${item.plate}"
             historyList.addFirst(line)
             if (historyList.size > 5) historyList.removeLast()
             tvHistory.text = historyList.joinToString("\n")
-            appendPlateLog(plate, city, currentSpeedKmh)
+            appendPlateLog(item.plate, itemCity, currentSpeedKmh)
 
-            if (isWatchlisted) {
-                showAlertBanner("🚨 TAKİP LİSTESİ: $plate")
+            if (item.isWatchlisted) {
+                showAlertBanner("🚨 TAKİP LİSTESİ: ${item.plate}")
                 speak("Takip listesindeki araç tespit edildi")
                 if (prefs.autoSnapWatchlist) {
-                    captureEvidenceSnapshot(plate)
+                    captureEvidenceSnapshot(item.plate)
                 }
             }
         }
