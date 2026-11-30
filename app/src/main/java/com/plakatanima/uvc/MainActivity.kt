@@ -3,6 +3,7 @@ package com.plakatanima.uvc
 import android.Manifest
 import android.app.AlertDialog
 import android.app.PictureInPictureParams
+import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.*
