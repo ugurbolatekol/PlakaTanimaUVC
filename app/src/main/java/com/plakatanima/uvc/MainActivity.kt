@@ -116,6 +116,7 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
     private var lastPlateSeenTime = 0L
     private var lastAlertSpokenTime = 0L
     private var lastSpeedAlertTime = 0L
+    private var lastAiErrorDetail = "AI bağlantı hatası"
 
     private var currentSpeedKmh = 0
     private val zoomLevels = listOf(1.0f, 1.5f, 2.0f)
@@ -123,6 +124,8 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
     private var detectedVehicleCount = 0
     private var aiState = AiConnectionState.DISCONNECTED
     private var hasNotifiedAiConnected = false
+
+    private val defaultGeminiKey = ""
 
     private val clearOverlayRunnable = Runnable {
         plateOverlay.updateDetection(null, null, false)
@@ -208,8 +211,9 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
     }
 
     private fun getSavedApiKey(): String {
-        return getSharedPreferences("adas_ai_prefs", Context.MODE_PRIVATE)
-            .getString("gemini_api_key", "")?.trim().orEmpty()
+        val sp = getSharedPreferences("adas_ai_prefs", Context.MODE_PRIVATE)
+        val saved = sp.getString("gemini_api_key", null)?.trim()
+        return if (saved == null) defaultGeminiKey else saved
     }
 
     private fun setAiConnectionStatus(newState: AiConnectionState, notifyMessage: String? = null) {
@@ -222,10 +226,10 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
             val msg = notifyMessage ?: "✦ Yapay zekaya bağlandı"
             showAlertBanner(msg)
             Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
-        } else if (newState == AiConnectionState.ERROR && previous != AiConnectionState.ERROR) {
-            val errMsg = notifyMessage ?: "⚠ AI bağlantı hatası"
+        } else if (newState == AiConnectionState.ERROR) {
+            val errMsg = notifyMessage ?: lastAiErrorDetail
             showAlertBanner(errMsg)
-            Toast.makeText(this, errMsg, Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, errMsg, Toast.LENGTH_LONG).show()
         }
     }
 
@@ -514,10 +518,11 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
                         Toast.makeText(this@MainActivity, "AI: $aiResult", Toast.LENGTH_LONG).show()
                     }
                 } else {
-                    setAiConnectionStatus(AiConnectionState.ERROR, "⚠ Yapay zeka yanıt vermedi")
+                    setAiConnectionStatus(AiConnectionState.ERROR, lastAiErrorDetail)
                 }
-            } catch (_: Exception) {
-                setAiConnectionStatus(AiConnectionState.ERROR, "⚠ Yapay zeka bağlantı hatası")
+            } catch (e: Exception) {
+                lastAiErrorDetail = "AI Ağ Hatası: ${e.message ?: "Bilinmiyor"}"
+                setAiConnectionStatus(AiConnectionState.ERROR, lastAiErrorDetail)
             } finally {
                 isCloudAiRunning.set(false)
             }
@@ -568,8 +573,14 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
             os.write(body.toString().toByteArray(Charsets.UTF_8))
         }
 
-        if (conn.responseCode !in 200..299) {
+        val code = conn.responseCode
+        if (code !in 200..299) {
+            val errText = try {
+                conn.errorStream?.bufferedReader()?.use { it.readText() } ?: ""
+            } catch (_: Exception) { "" }
             conn.disconnect()
+            val shortMsg = errText.replace("\n", " ").take(90)
+            lastAiErrorDetail = "HTTP $code: $shortMsg"
             return null
         }
 
@@ -577,9 +588,18 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
         conn.disconnect()
 
         val root = JSONObject(responseStr)
-        val candidates = root.optJSONArray("candidates") ?: return null
-        val content = candidates.optJSONObject(0)?.optJSONObject("content") ?: return null
-        val parts = content.optJSONArray("parts") ?: return null
+        val candidates = root.optJSONArray("candidates") ?: run {
+            lastAiErrorDetail = "AI Yanıtında candidates yok"
+            return null
+        }
+        val content = candidates.optJSONObject(0)?.optJSONObject("content") ?: run {
+            lastAiErrorDetail = "AI Yanıtında content yok"
+            return null
+        }
+        val parts = content.optJSONArray("parts") ?: run {
+            lastAiErrorDetail = "AI Yanıtında parts yok"
+            return null
+        }
         return parts.optJSONObject(0)?.optString("text")?.trim()
     }
 
@@ -764,7 +784,7 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
         val tvApi = TextView(this).apply { text = "Gemini AI API Anahtarı:" }
         val etApi = EditText(this).apply {
             hint = "AQ... veya AIza..."
-            setText(aiPrefs.getString("gemini_api_key", ""))
+            setText(getSavedApiKey())
         }
 
         val tvLim = TextView(this).apply {
