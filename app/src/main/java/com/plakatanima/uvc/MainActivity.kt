@@ -525,13 +525,24 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
     }
 
     private fun queryGeminiVision(apiKey: String, base64Jpeg: String): String? {
-        val url = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$apiKey")
+        val trimmedKey = apiKey.trim()
+        val endpoint = if (trimmedKey.startsWith("AIza")) {
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$trimmedKey"
+        } else {
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+        }
+
+        val url = URL(endpoint)
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 8000
             readTimeout = 10000
             doOutput = true
             setRequestProperty("Content-Type", "application/json")
+            if (!trimmedKey.startsWith("AIza")) {
+                setRequestProperty("x-goog-api-key", trimmedKey)
+                setRequestProperty("Authorization", "Bearer $trimmedKey")
+            }
         }
 
         val promptText = "Bu trafik/kamera görüntüsünü analiz et. " +
@@ -752,7 +763,7 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
         val aiPrefs = getSharedPreferences("adas_ai_prefs", Context.MODE_PRIVATE)
         val tvApi = TextView(this).apply { text = "Gemini AI API Anahtarı:" }
         val etApi = EditText(this).apply {
-            hint = "AIza..."
+            hint = "AQ... veya AIza..."
             setText(aiPrefs.getString("gemini_api_key", ""))
         }
 
