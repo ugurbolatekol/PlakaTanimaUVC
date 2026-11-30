@@ -11,8 +11,8 @@ android {
         applicationId "com.plakatanima.uvc"
         minSdk 26
         targetSdk 35
-        versionCode 2
-        versionName "2.0-ADAS-PRO"
+        versionCode 3
+        versionName "3.0-AI-PRO"
     }
 
     buildTypes {
@@ -45,4 +45,6 @@ dependencies {
     implementation "androidx.camera:camera-view:${camerax_version}"
 
     implementation 'com.google.mlkit:text-recognition:16.0.1'
+    implementation 'com.google.mlkit:object-detection:17.0.2'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1'
 }
