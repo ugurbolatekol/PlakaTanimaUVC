@@ -3,7 +3,6 @@ package com.plakatanima.uvc
 import android.Manifest
 import android.app.AlertDialog
 import android.app.PictureInPictureParams
-import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.*
@@ -15,7 +14,6 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
-import android.util.Base64
 import android.util.Rational
 import android.util.Size
 import android.view.View
@@ -31,18 +29,8 @@ import com.google.mlkit.vision.objects.ObjectDetection
 import com.google.mlkit.vision.objects.defaults.ObjectDetectorOptions
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import org.json.JSONArray
-import org.json.JSONObject
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.*
 import java.util.concurrent.ExecutorService
@@ -58,13 +46,6 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
         val widthRatio: Float,
         val isWatchlisted: Boolean
     )
-
-    enum class AiConnectionState {
-        DISCONNECTED,
-        CONNECTING,
-        CONNECTED,
-        ERROR
-    }
 
     private lateinit var previewView: PreviewView
     private lateinit var plateOverlay: PlateOverlayView
@@ -85,7 +66,6 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
 
     private lateinit var prefs: AppPrefs
     private lateinit var cameraExecutor: ExecutorService
-    private val aiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     private var boundCamera: androidx.camera.core.Camera? = null
     private var locationManager: LocationManager? = null
@@ -109,23 +89,18 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private val isProcessing = AtomicBoolean(false)
-    private val isCloudAiRunning = AtomicBoolean(false)
     private var lastAnalyzedTime = 0L
-    private var lastCloudAiTime = 0L
     private var lastPlateText = ""
     private var lastPlateSeenTime = 0L
     private var lastAlertSpokenTime = 0L
     private var lastSpeedAlertTime = 0L
-    private var lastAiErrorDetail = "AI bağlantı hatası"
+    private var lastPedestrianAlertTime = 0L
 
     private var currentSpeedKmh = 0
     private val zoomLevels = listOf(1.0f, 1.5f, 2.0f)
     private var zoomIndex = 0
     private var detectedVehicleCount = 0
-    private var aiState = AiConnectionState.DISCONNECTED
-    private var hasNotifiedAiConnected = false
-
-    private val defaultGeminiKey = ""
+    private var detectedPersonCount = 0
 
     private val clearOverlayRunnable = Runnable {
         plateOverlay.updateDetection(null, null, false)
@@ -169,7 +144,6 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
         btnZoom = findViewById(R.id.btnZoom)
 
         plateOverlay.updatePedestrianZone(false, false)
-        syncInitialAiKeyState()
         applyUiPrefs()
 
         btnZoom.setOnClickListener {
@@ -181,8 +155,13 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
         }
 
         findViewById<Button>(R.id.btnSnapshot).setOnClickListener {
-            captureEvidenceSnapshot(lastPlateText.ifEmpty { "AI_ANALIZ" })
-            runCloudAiSceneAnalysis(forceNow = true)
+            captureEvidenceSnapshot(lastPlateText.ifEmpty { "KANIT" })
+            val statusMsg = if (detectedPersonCount > 0) {
+                "Yaya/İnsan tespit edildi ($detectedPersonCount) • Fotoğraf kaydedildi"
+            } else {
+                "Cihaz içi tarama aktif • Araç: $detectedVehicleCount • Fotoğraf kaydedildi"
+            }
+            Toast.makeText(this, statusMsg, Toast.LENGTH_SHORT).show()
         }
         findViewById<Button>(R.id.btnLogs).setOnClickListener { showLogsDialog() }
         findViewById<Button>(R.id.btnNightMode).setOnClickListener {
@@ -201,35 +180,6 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
             startGpsSpeed()
         } else {
             permissionLauncher.launch(missing.toTypedArray())
-        }
-    }
-
-    private fun syncInitialAiKeyState() {
-        val apiKey = getSavedApiKey()
-        aiState = if (apiKey.isEmpty()) AiConnectionState.DISCONNECTED else AiConnectionState.CONNECTING
-        hasNotifiedAiConnected = false
-    }
-
-    private fun getSavedApiKey(): String {
-        val sp = getSharedPreferences("adas_ai_prefs", Context.MODE_PRIVATE)
-        val saved = sp.getString("gemini_api_key", null)?.trim()
-        return if (saved == null) defaultGeminiKey else saved
-    }
-
-    private fun setAiConnectionStatus(newState: AiConnectionState, notifyMessage: String? = null) {
-        val previous = aiState
-        aiState = newState
-        applyUiPrefs()
-
-        if (newState == AiConnectionState.CONNECTED && (!hasNotifiedAiConnected || previous != AiConnectionState.CONNECTED)) {
-            hasNotifiedAiConnected = true
-            val msg = notifyMessage ?: "✦ Yapay zekaya bağlandı"
-            showAlertBanner(msg)
-            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
-        } else if (newState == AiConnectionState.ERROR) {
-            val errMsg = notifyMessage ?: lastAiErrorDetail
-            showAlertBanner(errMsg)
-            Toast.makeText(this, errMsg, Toast.LENGTH_LONG).show()
         }
     }
 
@@ -252,27 +202,14 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
         tvSpeedLimitSign.text = prefs.speedLimit.toString()
         nightModeOverlay.visibility = if (prefs.nightMode) View.VISIBLE else View.GONE
 
-        when (aiState) {
-            AiConnectionState.CONNECTED -> {
-                tvAdasBadge.text = "✦ AI BAĞLI • A:$detectedVehicleCount"
-                tvAdasBadge.setTextColor(Color.parseColor("#00E676"))
-                tvAdasBadge.setBackgroundColor(Color.parseColor("#CC072A18"))
-            }
-            AiConnectionState.CONNECTING -> {
-                tvAdasBadge.text = "✦ AI BEKLİYOR • A:$detectedVehicleCount"
-                tvAdasBadge.setTextColor(Color.parseColor("#FFD600"))
-                tvAdasBadge.setBackgroundColor(Color.parseColor("#CC2B2200"))
-            }
-            AiConnectionState.ERROR -> {
-                tvAdasBadge.text = "✦ AI HATA • A:$detectedVehicleCount"
-                tvAdasBadge.setTextColor(Color.parseColor("#FF5252"))
-                tvAdasBadge.setBackgroundColor(Color.parseColor("#CC330808"))
-            }
-            AiConnectionState.DISCONNECTED -> {
-                tvAdasBadge.text = "✦ AI KAPALI • A:$detectedVehicleCount"
-                tvAdasBadge.setTextColor(Color.parseColor("#B0BEC5"))
-                tvAdasBadge.setBackgroundColor(Color.parseColor("#CC1C252B"))
-            }
+        if (detectedPersonCount > 0) {
+            tvAdasBadge.text = "✦ YAYA:$detectedPersonCount • A:$detectedVehicleCount"
+            tvAdasBadge.setTextColor(Color.parseColor("#FFD600"))
+            tvAdasBadge.setBackgroundColor(Color.parseColor("#CC332200"))
+        } else {
+            tvAdasBadge.text = "✦ YAYA/PLAKA AKTİF • A:$detectedVehicleCount"
+            tvAdasBadge.setTextColor(Color.parseColor("#00E676"))
+            tvAdasBadge.setBackgroundColor(Color.parseColor("#CC072A18"))
         }
     }
 
@@ -316,9 +253,6 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
                 )
                 boundCamera?.cameraControl?.setZoomRatio(zoomLevels[zoomIndex])
                 tvCameraStatus.text = "● KAMERA AKTİF"
-                if (getSavedApiKey().isNotEmpty()) {
-                    runCloudAiSceneAnalysis(forceNow = true)
-                }
             } catch (e: Exception) {
                 tvCameraStatus.text = "● HATA: ${e.message}"
             }
@@ -380,6 +314,17 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
             val roiTop = (imgH * 0.14f).toInt()
             val roiBottom = (imgH * 0.94f).toInt()
 
+            val minPersonConfidence = when (prefs.adasSensitivity) {
+                0 -> 0.80f
+                2 -> 0.62f
+                else -> 0.70f
+            }
+            val minPersonAreaRatio = when (prefs.adasSensitivity) {
+                0 -> 0.03f
+                2 -> 0.012f
+                else -> 0.02f
+            }
+
             objectDetector.process(inputImage)
                 .addOnSuccessListener { objects ->
                     var vehicles = 0
@@ -394,17 +339,25 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
                                 label.confidence >= 0.45f
                             ) {
                                 vehicles++
-                            } else if (text.contains("person") && label.confidence >= 0.72f && areaRatio >= 0.02f) {
+                            } else if (text.contains("person") &&
+                                label.confidence >= minPersonConfidence &&
+                                areaRatio >= minPersonAreaRatio
+                            ) {
                                 realPersonCount++
                             }
                         }
                     }
                     runOnUiThread {
                         detectedVehicleCount = vehicles
+                        detectedPersonCount = realPersonCount
                         applyUiPrefs()
-                        if (realPersonCount > 0 && currentSpeedKmh <= 25) {
+                        if (realPersonCount > 0 && currentSpeedKmh <= 35) {
                             plateOverlay.updatePedestrianZone(true, true)
-                            showAlertBanner("👤 İNSAN / YAYA TESPİT EDİLDİ ($realPersonCount)")
+                            showAlertBanner("👤 YAYA / İNSAN TESPİT EDİLDİ ($realPersonCount)")
+                            if (now - lastPedestrianAlertTime > 4000) {
+                                lastPedestrianAlertTime = now
+                                speak("Ön bölgede yaya tespit edildi")
+                            }
                         } else {
                             plateOverlay.updatePedestrianZone(false, false)
                         }
@@ -448,7 +401,6 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
                             DetectedPlateItem(p, boxes[idx], widths[idx], isWatch)
                         }
                         runOnUiThread { onMultiplePlatesDetected(items) }
-                        runCloudAiSceneAnalysis(forceNow = false)
                     }
                 }
                 .addOnCompleteListener {
@@ -459,148 +411,6 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
             isProcessing.set(false)
             imageProxy.close()
         }
-    }
-
-    private fun runCloudAiSceneAnalysis(forceNow: Boolean) {
-        val apiKey = getSavedApiKey()
-        if (apiKey.isEmpty()) {
-            setAiConnectionStatus(AiConnectionState.DISCONNECTED)
-            return
-        }
-
-        val now = System.currentTimeMillis()
-        if (!forceNow && now - lastCloudAiTime < 6000) return
-        if (!isCloudAiRunning.compareAndSet(false, true)) return
-        lastCloudAiTime = now
-
-        val bmp = previewView.bitmap
-        if (bmp == null) {
-            isCloudAiRunning.set(false)
-            return
-        }
-
-        setAiConnectionStatus(AiConnectionState.CONNECTING)
-
-        val scaled = Bitmap.createScaledBitmap(bmp, 768, 432, true)
-        val baos = ByteArrayOutputStream()
-        scaled.compress(Bitmap.CompressFormat.JPEG, 75, baos)
-        val base64Image = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
-
-        aiScope.launch {
-            try {
-                val aiResult = withContext(Dispatchers.IO) {
-                    queryGeminiVision(apiKey, base64Image)
-                }
-                if (aiResult != null) {
-                    setAiConnectionStatus(AiConnectionState.CONNECTED, "✦ Yapay zekaya bağlandı")
-                    val cleanPlate = normalizeTurkishPlate(aiResult)
-                    if (cleanPlate != null) {
-                        val dummyRect = RectF(
-                            plateOverlay.width * 0.25f,
-                            plateOverlay.height * 0.45f,
-                            plateOverlay.width * 0.75f,
-                            plateOverlay.height * 0.65f
-                        )
-                        onMultiplePlatesDetected(
-                            listOf(
-                                DetectedPlateItem(
-                                    plate = cleanPlate,
-                                    rect = dummyRect,
-                                    widthRatio = 0.22f,
-                                    isWatchlisted = prefs.getWatchlist().contains(cleanPlate.replace(" ", ""))
-                                )
-                            )
-                        )
-                    } else if (aiResult.uppercase(Locale.ROOT).contains("INSAN_VAR")) {
-                        showAlertBanner("👤 AI DOĞRULAMALI İNSAN TESPİTİ")
-                        speak("Ön bölgede insan tespit edildi")
-                    } else if (forceNow) {
-                        Toast.makeText(this@MainActivity, "AI: $aiResult", Toast.LENGTH_LONG).show()
-                    }
-                } else {
-                    setAiConnectionStatus(AiConnectionState.ERROR, lastAiErrorDetail)
-                }
-            } catch (e: Exception) {
-                lastAiErrorDetail = "AI Ağ Hatası: ${e.message ?: "Bilinmiyor"}"
-                setAiConnectionStatus(AiConnectionState.ERROR, lastAiErrorDetail)
-            } finally {
-                isCloudAiRunning.set(false)
-            }
-        }
-    }
-
-    private fun queryGeminiVision(apiKey: String, base64Jpeg: String): String? {
-        val trimmedKey = apiKey.trim()
-        val endpoint = if (trimmedKey.startsWith("AIza")) {
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$trimmedKey"
-        } else {
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
-        }
-
-        val url = URL(endpoint)
-        val conn = (url.openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = 8000
-            readTimeout = 10000
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json")
-            if (!trimmedKey.startsWith("AIza")) {
-                setRequestProperty("x-goog-api-key", trimmedKey)
-                setRequestProperty("Authorization", "Bearer $trimmedKey")
-            }
-        }
-
-        val promptText = "Bu trafik/kamera görüntüsünü analiz et. " +
-            "Eğer net bir Türkiye araç plakası varsa sadece plakayı yaz (örn: 34 ABC 123). " +
-            "Plaka yoksa ama gerçek bir insan/yaya net görünüyorsa sadece INSAN_VAR yaz. " +
-            "Ağaç, gölge, tabela, direk veya araç varsa ama insan yoksa sadece YOK yaz."
-
-        val body = JSONObject().apply {
-            put("contents", JSONArray().apply {
-                put(JSONObject().apply {
-                    put("parts", JSONArray().apply {
-                        put(JSONObject().put("text", promptText))
-                        put(JSONObject().put("inlineData", JSONObject().apply {
-                            put("mimeType", "image/jpeg")
-                            put("data", base64Jpeg)
-                        }))
-                    })
-                })
-            })
-        }
-
-        conn.outputStream.use { os ->
-            os.write(body.toString().toByteArray(Charsets.UTF_8))
-        }
-
-        val code = conn.responseCode
-        if (code !in 200..299) {
-            val errText = try {
-                conn.errorStream?.bufferedReader()?.use { it.readText() } ?: ""
-            } catch (_: Exception) { "" }
-            conn.disconnect()
-            val shortMsg = errText.replace("\n", " ").take(90)
-            lastAiErrorDetail = "HTTP $code: $shortMsg"
-            return null
-        }
-
-        val responseStr = conn.inputStream.bufferedReader().use { it.readText() }
-        conn.disconnect()
-
-        val root = JSONObject(responseStr)
-        val candidates = root.optJSONArray("candidates") ?: run {
-            lastAiErrorDetail = "AI Yanıtında candidates yok"
-            return null
-        }
-        val content = candidates.optJSONObject(0)?.optJSONObject("content") ?: run {
-            lastAiErrorDetail = "AI Yanıtında content yok"
-            return null
-        }
-        val parts = content.optJSONArray("parts") ?: run {
-            lastAiErrorDetail = "AI Yanıtında parts yok"
-            return null
-        }
-        return parts.optJSONObject(0)?.optString("text")?.trim()
     }
 
     private fun onMultiplePlatesDetected(items: List<DetectedPlateItem>) {
@@ -780,16 +590,8 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
             setPadding(40, 24, 40, 16)
         }
 
-        val aiPrefs = getSharedPreferences("adas_ai_prefs", Context.MODE_PRIVATE)
-        val tvApi = TextView(this).apply { text = "Gemini AI API Anahtarı:" }
-        val etApi = EditText(this).apply {
-            hint = "AQ... veya AIza..."
-            setText(getSavedApiKey())
-        }
-
         val tvLim = TextView(this).apply {
             text = "Hız Limiti Uyarısı (km/s):"
-            setPadding(0, 14, 0, 0)
         }
         val etLimit = EditText(this).apply {
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
@@ -797,7 +599,7 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
         }
 
         val tvSens = TextView(this).apply {
-            text = "AI Hassasiyeti:"
+            text = "Yaya / Mesafe Hassasiyeti:"
             setPadding(0, 14, 0, 0)
         }
         val spSens = Spinner(this).apply {
@@ -830,8 +632,6 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
             setText(prefs.getWatchlist().joinToString(", "))
         }
 
-        container.addView(tvApi)
-        container.addView(etApi)
         container.addView(tvLim)
         container.addView(etLimit)
         container.addView(tvSens)
@@ -848,7 +648,6 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
             .setTitle("Ayarlar")
             .setView(scroll)
             .setPositiveButton("Kaydet") { _, _ ->
-                aiPrefs.edit().putString("gemini_api_key", etApi.text.toString().trim()).apply()
                 prefs.speedLimit = etLimit.text.toString().toIntOrNull()?.coerceIn(20, 220) ?: 70
                 prefs.adasSensitivity = spSens.selectedItemPosition
                 prefs.ttsEnabled = cbTts.isChecked
@@ -862,11 +661,7 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
                     .filter { it.length >= 6 }
                     .toSet()
                 prefs.saveWatchlist(parsedWatch)
-                syncInitialAiKeyState()
                 applyUiPrefs()
-                if (getSavedApiKey().isNotEmpty()) {
-                    runCloudAiSceneAnalysis(forceNow = true)
-                }
                 Toast.makeText(this, "Ayarlar kaydedildi", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("İptal", null)
