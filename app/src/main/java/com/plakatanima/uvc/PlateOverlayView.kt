@@ -10,117 +10,116 @@ class PlateOverlayView @JvmOverloads constructor(
     attrs: AttributeSet? = null
 ) : View(context, attrs) {
 
-    private var plateRect: RectF? = null
-    private var plateLabel: String? = null
-    private var isWatchlistAlert = false
-    private var isPedestrianAlert = false
-    private var isLowSpeedMode = false
+    data class TrackedOverlayBox(
+        val rect: RectF,
+        val label: String,
+        val color: Int,
+        val isCritical: Boolean = false
+    )
 
-    private val roiPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#6600E5FF")
-        style = Paint.Style.STROKE
-        strokeWidth = 3f
-    }
-
-    private val pedZonePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#55FFD54F")
-        style = Paint.Style.STROKE
-        strokeWidth = 3f
-        pathEffect = DashPathEffect(floatArrayOf(16f, 10f), 0f)
-    }
-
-    private val pedAlertPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#CCFF3D00")
-        style = Paint.Style.STROKE
-        strokeWidth = 6f
-    }
-
-    private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#6600E5FF")
-        style = Paint.Style.STROKE
-        strokeWidth = 14f
-        maskFilter = BlurMaskFilter(12f, BlurMaskFilter.Blur.NORMAL)
-    }
+    private var activeBoxes: List<TrackedOverlayBox> = emptyList()
+    private var showPedestrianZone = false
+    private var pedestrianWarning = false
 
     private val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#00E5FF")
         style = Paint.Style.STROKE
         strokeWidth = 5f
     }
 
-    private val textBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#CC061626")
+    private val labelBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
     }
 
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
-        textSize = 32f
+        textSize = 26f
         typeface = Typeface.DEFAULT_BOLD
     }
 
-    fun updateDetection(rect: RectF?, label: String?, watchlist: Boolean = false) {
-        plateRect = rect
-        plateLabel = label
-        isWatchlistAlert = watchlist
-        postInvalidate()
+    private val zonePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 4f
+        pathEffect = DashPathEffect(floatArrayOf(18f, 12f), 0f)
     }
 
-    fun updatePedestrianZone(lowSpeed: Boolean, alert: Boolean) {
-        isLowSpeedMode = lowSpeed
-        isPedestrianAlert = alert
-        postInvalidate()
+    fun updateBoxes(boxes: List<TrackedOverlayBox>) {
+        activeBoxes = boxes
+        invalidate()
+    }
+
+    fun updateDetection(
+        rect: RectF?,
+        label: String?,
+        isWatchlisted: Boolean,
+        color: Int = if (isWatchlisted) Color.parseColor("#FF1744") else Color.parseColor("#00E676")
+    ) {
+        activeBoxes = if (rect != null && !label.isNullOrBlank()) {
+            listOf(TrackedOverlayBox(rect, label, color, isWatchlisted))
+        } else {
+            emptyList()
+        }
+        invalidate()
+    }
+
+    fun updatePedestrianZone(visible: Boolean, warning: Boolean) {
+        showPedestrianZone = visible
+        pedestrianWarning = warning
+        invalidate()
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val w = width.toFloat()
-        val h = height.toFloat()
-        if (w <= 0f || h <= 0f) return
 
-        // 1. Akıllı Plaka Tarama Alanı Köşe Çizgileri (Merkez şerit %18-%82, %25-%82)
-        val l = w * 0.18f
-        val t = h * 0.25f
-        val r = w * 0.82f
-        val b = h * 0.82f
-        val corner = 34f
-        // Sol üst
-        canvas.drawLine(l, t, l + corner, t, roiPaint)
-        canvas.drawLine(l, t, l, t + corner, roiPaint)
-        // Sağ üst
-        canvas.drawLine(r, t, r - corner, t, roiPaint)
-        canvas.drawLine(r, t, r, t + corner, roiPaint)
-        // Sol alt
-        canvas.drawLine(l, b, l + corner, b, roiPaint)
-        canvas.drawLine(l, b, l, b - corner, roiPaint)
-        // Sağ alt
-        canvas.drawLine(r, b, r - corner, b, roiPaint)
-        canvas.drawLine(r, b, r, b - corner, roiPaint)
-
-        // 2. Düşük Hızda Yaya / Hareket Algılama Bölgesi
-        if (isLowSpeedMode) {
-            val pedRect = RectF(w * 0.22f, h * 0.56f, w * 0.78f, h * 0.90f)
-            canvas.drawRoundRect(pedRect, 14f, 14f, if (isPedestrianAlert) pedAlertPaint else pedZonePaint)
+        if (showPedestrianZone) {
+            val left = width * 0.12f
+            val right = width * 0.88f
+            val top = height * 0.25f
+            val bottom = height * 0.90f
+            zonePaint.color = if (pedestrianWarning) {
+                Color.parseColor("#FFD600")
+            } else {
+                Color.parseColor("#40FFFFFF")
+            }
+            canvas.drawRect(left, top, right, bottom, zonePaint)
         }
 
-        // 3. Tespit Edilen Plaka Çerçevesi
-        val rect = plateRect ?: return
-        val accentColor = if (isWatchlistAlert) Color.parseColor("#FF1744") else Color.parseColor("#00E5FF")
-        boxPaint.color = accentColor
-        glowPaint.color = if (isWatchlistAlert) Color.parseColor("#88FF1744") else Color.parseColor("#6600E5FF")
+        for (item in activeBoxes) {
+            boxPaint.color = item.color
+            boxPaint.strokeWidth = if (item.isCritical) 7f else 5f
+            canvas.drawRoundRect(item.rect, 10f, 10f, boxPaint)
 
-        canvas.drawRoundRect(rect, 10f, 10f, glowPaint)
-        canvas.drawRoundRect(rect, 10f, 10f, boxPaint)
+            val textWidth = textPaint.measureText(item.label)
+            val padH = 14f
+            val tagHeight = 38f
+            val tagLeft = item.rect.left.coerceIn(8f, (width - textWidth - padH * 2 - 8f).coerceAtLeast(8f))
+            val tagTop = if (item.rect.top - tagHeight - 6f > 8f) {
+                item.rect.top - tagHeight - 6f
+            } else {
+                item.rect.bottom + 6f
+            }
+            val tagRect = RectF(
+                tagLeft,
+                tagTop,
+                (tagLeft + textWidth + padH * 2).coerceAtMost(width - 8f),
+                tagTop + tagHeight
+            )
 
-        val label = plateLabel ?: return
-        val textWidth = textPaint.measureText(label)
-        val bgRect = RectF(
-            rect.left,
-            (rect.top - 48f).coerceAtLeast(10f),
-            rect.left + textWidth + 24f,
-            (rect.top - 6f).coerceAtLeast(52f)
-        )
-        canvas.drawRoundRect(bgRect, 8f, 8f, textBgPaint)
-        canvas.drawText(label, bgRect.left + 12f, bgRect.bottom - 10f, textPaint)
+            labelBgPaint.color = Color.argb(220, 15, 23, 30)
+            canvas.drawRoundRect(tagRect, 8f, 8f, labelBgPaint)
+
+            val borderTagPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 2.5f
+                color = item.color
+            }
+            canvas.drawRoundRect(tagRect, 8f, 8f, borderTagPaint)
+
+            canvas.drawText(
+                item.label,
+                tagRect.left + padH,
+                tagRect.bottom - 11f,
+                textPaint
+            )
+        }
     }
 }
