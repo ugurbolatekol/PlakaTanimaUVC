@@ -45,7 +45,8 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
         val plate: String,
         val rect: RectF,
         val widthRatio: Float,
-        val isWatchlisted: Boolean
+        val isWatchlisted: Boolean,
+        val color: Int
     )
 
     private lateinit var previewView: PreviewView
@@ -92,10 +93,12 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
     private val isProcessing = AtomicBoolean(false)
     private var lastAnalyzedTime = 0L
     private var lastPlateText = ""
-    private var lastPlateSeenTime = 0L
     private var lastAlertSpokenTime = 0L
     private var lastSpeedAlertTime = 0L
     private var lastPedestrianAlertTime = 0L
+    private var lastClosingAlertTime = 0L
+    private var prevClosestVehicleWidthRatio = 0f
+    private var prevVehicleSampleTime = 0L
 
     private var currentSpeedKmh = 0
     private val zoomLevels = listOf(1.0f, 1.5f, 2.0f)
@@ -104,7 +107,7 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
     private var detectedPersonCount = 0
 
     private val clearOverlayRunnable = Runnable {
-        plateOverlay.updateDetection(null, null, false)
+        plateOverlay.updateBoxes(emptyList())
     }
 
     private val hideBannerRunnable = Runnable {
@@ -199,6 +202,22 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
         tts?.speak(message, TextToSpeech.QUEUE_FLUSH, null, "adas_tts")
     }
 
+    private fun estimateDistanceMeters(widthRatio: Float): Int {
+        val safeRatio = widthRatio.coerceIn(0.04f, 0.85f)
+        // Yaklaşık görsel mesafe tahmini (kalibrasyon amaçlı)
+        val approx = 8.5f / safeRatio
+        return approx.roundToInt().coerceIn(4, 95)
+    }
+
+    private fun proximityColorForRatio(widthRatio: Float, isWatchlisted: Boolean): Int {
+        if (isWatchlisted) return Color.parseColor("#FF1744")
+        return when {
+            widthRatio >= 0.24f -> Color.parseColor("#FF1744") // Çok yakın (Kırmızı)
+            widthRatio >= 0.13f -> Color.parseColor("#FFD600") // Orta / yaklaşan (Sarı)
+            else -> Color.parseColor("#00E676")                // Uzak / güvenli (Yeşil)
+        }
+    }
+
     private fun applyUiPrefs() {
         tvSpeedLimitSign.text = prefs.speedLimit.toString()
         nightModeOverlay.visibility = if (prefs.nightMode) View.VISIBLE else View.GONE
@@ -208,7 +227,7 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
             tvAdasBadge.setTextColor(Color.parseColor("#FFD600"))
             tvAdasBadge.setBackgroundColor(Color.parseColor("#CC332200"))
         } else {
-            tvAdasBadge.text = "✦ YAYA/PLAKA AKTİF • A:$detectedVehicleCount"
+            tvAdasBadge.text = "✦ ML KİT: YAYA/PLAKA AKTİF • A:$detectedVehicleCount"
             tvAdasBadge.setTextColor(Color.parseColor("#00E676"))
             tvAdasBadge.setBackgroundColor(Color.parseColor("#CC072A18"))
         }
@@ -330,28 +349,100 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
                 .addOnSuccessListener { objects ->
                     var vehicles = 0
                     var realPersonCount = 0
+                    var maxVehicleRatio = 0f
+                    val overlayItems = ArrayList<PlateOverlayView.TrackedOverlayBox>()
+                    val scaleX = if (imgW > 0) plateOverlay.width.toFloat() / imgW.toFloat() else 1f
+                    val scaleY = if (imgH > 0) plateOverlay.height.toFloat() / imgH.toFloat() else 1f
+
                     for (obj in objects) {
                         val box = obj.boundingBox
+                        val widthRatio = box.width().toFloat() / imgW.toFloat()
                         val areaRatio = (box.width().toFloat() * box.height().toFloat()) /
                             (imgW.toFloat() * imgH.toFloat())
+
+                        var matchedVehicle = false
+                        var matchedPerson = false
+
                         for (label in obj.labels) {
                             val text = label.text.lowercase(Locale.ROOT)
                             if ((text.contains("vehicle") || text.contains("car") || text.contains("truck")) &&
                                 label.confidence >= 0.45f
                             ) {
-                                vehicles++
+                                matchedVehicle = true
                             } else if (text.contains("person") &&
                                 label.confidence >= minPersonConfidence &&
                                 areaRatio >= minPersonAreaRatio
                             ) {
-                                realPersonCount++
+                                matchedPerson = true
                             }
                         }
+
+                        val mappedRect = RectF(
+                            box.left * scaleX,
+                            box.top * scaleY,
+                            box.right * scaleX,
+                            box.bottom * scaleY
+                        )
+
+                        if (matchedVehicle) {
+                            vehicles++
+                            if (widthRatio > maxVehicleRatio) maxVehicleRatio = widthRatio
+                            val distM = estimateDistanceMeters(widthRatio)
+                            val vColor = proximityColorForRatio(widthRatio, false)
+                            val tag = if (widthRatio >= 0.24f) {
+                                "YAKIN ARAÇ • ~${distM}m"
+                            } else {
+                                "ARAÇ • ~${distM}m"
+                            }
+                            overlayItems.add(
+                                PlateOverlayView.TrackedOverlayBox(
+                                    rect = mappedRect,
+                                    label = tag,
+                                    color = vColor,
+                                    isCritical = widthRatio >= 0.24f
+                                )
+                            )
+                        } else if (matchedPerson) {
+                            realPersonCount++
+                            val pDist = estimateDistanceMeters(widthRatio)
+                            overlayItems.add(
+                                PlateOverlayView.TrackedOverlayBox(
+                                    rect = mappedRect,
+                                    label = "YAYA • ~${pDist}m",
+                                    color = Color.parseColor("#FFD600"),
+                                    isCritical = true
+                                )
+                            )
+                        }
                     }
+
+                    // Hızlı yaklaşma (mesafe hızla kapanma) kontrolü
+                    var rapidClosing = false
+                    if (maxVehicleRatio > 0f && prevClosestVehicleWidthRatio > 0f && prevVehicleSampleTime > 0L) {
+                        val dtSec = ((now - prevVehicleSampleTime).coerceAtLeast(100L)) / 1000f
+                        val growthRate = (maxVehicleRatio - prevClosestVehicleWidthRatio) / dtSec
+                        if (growthRate > 0.14f && maxVehicleRatio > 0.14f) {
+                            rapidClosing = true
+                        }
+                    }
+                    if (maxVehicleRatio > 0f) {
+                        prevClosestVehicleWidthRatio = maxVehicleRatio
+                        prevVehicleSampleTime = now
+                    } else if (now - prevVehicleSampleTime > 1500) {
+                        prevClosestVehicleWidthRatio = 0f
+                    }
+
                     runOnUiThread {
                         detectedVehicleCount = vehicles
                         detectedPersonCount = realPersonCount
                         applyUiPrefs()
+
+                        if (overlayItems.isNotEmpty()) {
+                            plateOverlay.updateBoxes(overlayItems)
+                            mainHandler.removeCallbacks(clearOverlayRunnable)
+                            mainHandler.postDelayed(clearOverlayRunnable, 1200)
+                        }
+
                         if (realPersonCount > 0 && currentSpeedKmh <= 35) {
                             plateOverlay.updatePedestrianZone(true, true)
                             showAlertBanner("👤 YAYA / İNSAN TESPİT EDİLDİ ($realPersonCount)")
@@ -359,6 +450,10 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
                                 lastPedestrianAlertTime = now
                                 speak("Ön bölgede yaya tespit edildi")
                             }
+                        } else if (rapidClosing && now - lastClosingAlertTime > 3500) {
+                            lastClosingAlertTime = now
+                            showAlertBanner("⚠ ÖNDEKİ ARACA HIZLI YAKLAŞMA!")
+                            speak("Öndeki araca dikkat")
                         } else {
                             plateOverlay.updatePedestrianZone(false, false)
                         }
@@ -395,11 +490,13 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
                     }
 
                     if (candidates.isNotEmpty()) {
+                        val watch = prefs.getWatchlist()
                         val items = candidates.indices.map { idx ->
                             val p = candidates[idx]
-                            val watch = prefs.getWatchlist()
+                            val wRatio = widths[idx]
                             val isWatch = watch.contains(p.replace(" ", "")) || watch.contains(p)
-                            DetectedPlateItem(p, boxes[idx], widths[idx], isWatch)
+                            val c = proximityColorForRatio(wRatio * 1.8f, isWatch)
+                            DetectedPlateItem(p, boxes[idx], wRatio, isWatch, c)
                         }
                         runOnUiThread { onMultiplePlatesDetected(items) }
                     }
@@ -416,8 +513,6 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
 
     private fun onMultiplePlatesDetected(items: List<DetectedPlateItem>) {
         val now = System.currentTimeMillis()
-        lastPlateSeenTime = now
-
         val primary = items.maxByOrNull { it.widthRatio } ?: items.first()
         val city = TurkishCities.getCity(primary.plate)
 
@@ -427,7 +522,7 @@ class MainActivity : AppCompatActivity(), LocationListener, TextToSpeech.OnInitL
             if (city.isNotEmpty()) "${primary.plate} ($city)" else primary.plate
         }
 
-        plateOverlay.updateDetection(primary.rect, overlayLabel, primary.isWatchlisted)
+        plateOverlay.updateDetection(primary.rect, overlayLabel, primary.isWatchlisted, primary.color)
         mainHandler.removeCallbacks(clearOverlayRunnable)
         mainHandler.postDelayed(clearOverlayRunnable, 1800)
 
